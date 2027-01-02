@@ -57,7 +57,7 @@ pub fn open(game: &Path, lists: &Path, ini: Option<&Path>, roots: Vec<PathBuf>, 
     if ours_off { vfs.pinned.insert(store.plugin.to_ascii_lowercase(), mine); order.push(store.plugin.clone()); }
     // whatever its place in the list, our plugin is read last: it may use parts from any other mod
     let mut after_ours = vec![]; if let Some(i) = order.iter().position(|p| p.eq_ignore_ascii_case(&store.plugin)) { let me = order.remove(i); if !ours_off { after_ours = order[i..].to_vec(); } order.push(me); }
-    let db = Db::load(&vfs, &order, &store.plugin); store.find_stale(&vfs, &db);
+    let mut db = Db::load(&vfs, &order, &store.plugin); db.tattoos = std::sync::Arc::new(crate::tattoos::find(&vfs, &db)); store.find_stale(&vfs, &db);
     let parts_by_name = db.all(b"HDPT").into_iter().map(|k| (db.edid(k).to_ascii_lowercase(), k)).collect();
     let (looks_from, outfits_from) = crate::skypatch::load(&vfs, &db);
     // people also add their own mods to that file to force them on, so only real Creation Club names count

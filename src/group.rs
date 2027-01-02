@@ -264,7 +264,7 @@ impl App {
             }, move |a, _, _, p| { let g = a.group.as_mut().unwrap(); match p { Some(p) => g.ready.push((k, ver, p)), None => if let Some(r) = g.row(k) { if r.asked == Some(ver) { r.asked = r.have; } } } }); }
         let t = Instant::now(); while t.elapsed().as_millis() < 9 { let Some((k, ver, (a, b))) = self.group.as_mut().and_then(|g| (!g.ready.is_empty()).then(|| g.ready.remove(0))) else { break }; if self.group.as_mut().unwrap().row(k).is_none_or(|r| r.ver < ver || r.have.is_some_and(|h| h >= ver) || (r.ver != ver && a.is_none())) { continue; }
             // one picture at a time, so that scrolling does not have to wait for both
-            let (n, x, rest) = if a.is_some() { (0, a, b) } else { (1, b, None) }; let whole = rest.is_none(); if let Some((h, f)) = x { let t = self.little(gl, &h, &f, CARD_CAM); let id = frame.register_native_glow_texture(t); let r = self.group.as_mut().unwrap().row(k).unwrap(); if let Some((_, old)) = r.pics[n].replace((id, t)) { unsafe { use glow::HasContext; gl.delete_texture(old) } } }
+            let (n, x, rest) = if a.is_some() { (0, a, b) } else { (1, b, None) }; let whole = rest.is_none(); if let Some((h, f)) = x { let t = self.little(gl, &h, &f, CARD_CAM, false); let id = frame.register_native_glow_texture(t); let r = self.group.as_mut().unwrap().row(k).unwrap(); if let Some((_, old)) = r.pics[n].replace((id, t)) { unsafe { use glow::HasContext; gl.delete_texture(old) } } }
             let g = self.group.as_mut().unwrap(); if whole { g.row(k).unwrap().have = Some(ver); } else { g.ready.insert(0, (k, ver, (None, rest))); } }
         if self.group.as_ref().is_some_and(|g| !g.ready.is_empty()) { self.ctx.request_repaint(); }
     }

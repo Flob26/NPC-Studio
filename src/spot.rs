@@ -62,7 +62,7 @@ impl Spot {
     /// Where the window for picking a folder opens.
     pub fn near(&self) -> PathBuf { if self.kind != Kind::Nowhere { self.dir.clone() } else { self.mo2.as_ref().map_or(&self.game, |m| &m.at.mods).clone() } }
     /// The folder for what belongs to this copy of the game and is not part of the mod.
-    fn room(&self) -> PathBuf { let n = self.game.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Skyrim".into()); self.local.join("NPC Studio").join(format!("{n} {}", settings::short(&self.game))) }
+    fn room(&self) -> PathBuf { let n = self.game.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Skyrim".into()); self.local.join(save::ROOM).join(format!("{n} {}", settings::short(&self.game))) }
     /// The folder for the originals and the last good copy of our mod in Vortex. A mod that was picked while it was new and empty has its own, so that nobody from an older mod comes back.
     fn beside(&self) -> PathBuf { let own = self.room().join(format!("mod {}", self.dir.file_name().unwrap_or_default().to_string_lossy())); if own.is_dir() { own } else { self.room() } }
     fn data(&self) -> PathBuf { self.game.join("Data") }

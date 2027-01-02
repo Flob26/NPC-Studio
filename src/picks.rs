@@ -93,5 +93,5 @@ pub(super) fn nothing(name: &str, n: usize, elsewhere: bool) -> String { if n > 
 impl App {
     pub(super) fn tend_favorites(&mut self, ctx: &Context) { if let Some(c) = &self.core { if self.fav.tend(&c.game.db, ctx) && self.message.as_ref().is_some_and(|m| m.1 == LATER) { self.message = None; } } }
     /// Something of this kind is starred, only not for this person.
-    pub(super) fn starred_elsewhere(&self, slot: Slot) -> bool { match slot { Slot::Part(k) => self.core.as_ref().is_some_and(|c| c.parts.iter().any(|h| h.kind == k && self.fav.keys.contains(&h.key))), Slot::Paint(_) => false } }
+    pub(super) fn starred_elsewhere(&self, slot: Slot) -> bool { match slot { Slot::Part(k) => self.core.as_ref().is_some_and(|c| c.parts.iter().any(|h| h.kind == k && self.fav.keys.contains(&h.key))), Slot::Paint(_) => false, Slot::Wear(_) => false } }
 }

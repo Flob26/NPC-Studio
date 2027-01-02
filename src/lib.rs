@@ -11,7 +11,6 @@ pub mod face;
 pub mod faces;
 pub mod hairs;
 pub mod home;
-pub mod labels;
 pub mod likes;
 pub mod links;
 pub mod moving;
@@ -31,9 +30,11 @@ pub mod skypatch;
 pub mod spot;
 pub mod standing;
 pub mod suggest;
+pub mod tattoos;
 pub mod tri;
 pub mod vfs;
 pub mod vortex;
+pub mod wear;
 pub mod whose;
 
 /// Little-endian cursor that returns None instead of panicking on short data.

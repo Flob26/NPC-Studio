@@ -27,7 +27,7 @@ pub fn wear(g: &Game, c: &Cache, st: &Store, to: Key, of: Key, look: Option<Npc>
 /// The files and the look of `h` for `to`. `o`: the untouched face of `of` that it was made from.
 pub(crate) fn finish(g: &Game, c: &Cache, st: &Store, o: &scene::Head, mut h: scene::Head, look: &Npc, to: Key, of: Key) -> Result<Worn, String> {
     // the mesh gets the name of the new owner, and points to their skin rather than to that of the first person
-    let db = &g.db; let loc = base_loc_plain(db, st, to).ok_or("This person could not be opened.")?; let mut n = h.npc.clone(); let ((mp, tp), theirs) = (facegen_paths(db, to), facegen_paths(db, of).1); h.npc.key = to; let mesh = crate::save::mesh(g, o, &h, Some(&tp))?;
+    let db = &g.db; let loc = base_loc_plain(db, st, to).ok_or("This person could not be opened.")?; let mut n = h.npc.clone(); n.wear = None; /* only the face is copied */ let ((mp, tp), theirs) = (facegen_paths(db, to), facegen_paths(db, of).1); h.npc.key = to; let mesh = crate::save::mesh(g, o, &h, Some(&tp))?;
     let same = o.exported && o.paint.is_some() && { let mut m = o.npc.clone(); m.tints = look.tints.clone(); crate::save::same_look(&m, &o.npc) };
     let file = || match st.pick(of) { Some(p) => st.chosen_file(g, &p, &theirs), None => st.original(g, of, &theirs).or_else(|| g.vfs.read(&theirs)) };
     let skin = same.then(file).flatten().unwrap_or_else(|| { let s = tint_size(g, c, look, &o.race).max(o.paint.as_ref().map_or(0, |p| p.w.max(p.h).min(2048))).next_power_of_two(); bc7::dds(s, &rgba(&scene::paint(g, c, o, look, s))) });

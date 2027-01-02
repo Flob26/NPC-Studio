@@ -26,7 +26,7 @@ pub fn short(p: &Path) -> String { let n = real(p).to_string_lossy().to_lowercas
 #[derive(Default, Debug)]
 pub struct Settings { /// the lines before the first game, then each game with its lines
     games: Vec<(String, Vec<(String, String)>)> }
-fn file(local: &Path) -> PathBuf { local.join("NPC Studio").join("settings.txt") }
+fn file(local: &Path) -> PathBuf { local.join(crate::save::ROOM).join("settings.txt") }
 impl Settings {
     pub fn read(local: &Path) -> Settings { std::fs::read(file(local)).map(|b| Self::parse(&String::from_utf8_lossy(&b))).unwrap_or_default() }
     /// Lines that make no sense are left out.

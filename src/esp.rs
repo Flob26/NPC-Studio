@@ -17,9 +17,10 @@ pub struct Plugin { pub name: String, map: Arc<Bytes>, pub masters: Vec<u16>, pu
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Loc { pub plugin: u16, off: usize }
 #[derive(Clone)]
-pub struct Db { pub plugins: Vec<Plugin>, pub recs: HashMap<Key, (Tag, Vec<Loc>)>, strings: HashMap<(u16, u32), String>, pub problems: Vec<String> }
+pub struct Db { pub plugins: Vec<Plugin>, pub recs: HashMap<Key, (Tag, Vec<Loc>)>, strings: HashMap<(u16, u32), String>, pub problems: Vec<String>, /// what mods add through RaceMenu
+    pub tattoos: Arc<Vec<crate::face::TintMask>> }
 
-pub const WANT: [&Tag; 14] = [b"FACT", b"NPC_", b"RACE", b"HDPT", b"CLFM", b"TXST", b"FLST", b"ARMO", b"ARMA", b"LVLN", b"VTYP", b"CLAS", b"OTFT", b"LVLI"];
+pub const WANT: [&Tag; 15] = [b"FACT", b"NPC_", b"RACE", b"HDPT", b"CLFM", b"TXST", b"FLST", b"ARMO", b"ARMA", b"LVLN", b"VTYP", b"CLAS", b"OTFT", b"LVLI", b"QUST"];
 
 pub fn subs(d: &[u8]) -> Vec<(Tag, &[u8])> {
     let mut r = Rd::new(d); let mut out = vec![]; let mut big = None;
@@ -46,7 +47,7 @@ impl Plugin {
     }
 }
 impl Db {
-    pub fn empty() -> Db { Db { plugins: vec![], recs: HashMap::new(), strings: HashMap::new(), problems: vec![] } }
+    pub fn empty() -> Db { Db { plugins: vec![], recs: HashMap::new(), strings: HashMap::new(), problems: vec![], tattoos: Default::default() } }
     /// `order` = active plugins in load order.
     pub fn load(vfs: &Vfs, order: &[String], ours: &str) -> Db {
         let mut db = Db::empty();

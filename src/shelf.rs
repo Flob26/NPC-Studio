@@ -32,7 +32,7 @@ impl App {
     fn draw_row(&self, i: usize) {
         let s = self.shelf.as_ref().unwrap(); let (Some(k), Some(sl)) = (s.key, self.sliders.clone()) else { return }; let (gen, rows) = (s.gen, s.rows.clone());
         self.push(Job::Task("preset picture", Box::new(move |c, q| { let r = guard(|| { let (g, st) = (&c.game, &c.store); let f = &rows[i].found; let w = preset::wear(g, &c.cache, st, &sl, k, f).map_err(|e| log(&format!("preset {}: {e}", f.name))).ok()?; let h = scene::load_as(g, &c.cache, st, k, Some(&Pick::preset(&f.name, w)), false)?; let have = q.have.lock().unwrap().clone(); let mut f = read_files(&g.vfs, &h, |n| have.contains(&(n.to_string(), true))); shrink(&mut f); Some((h, f)) });
-            Box::new(move |a: &mut App, gl: &glow::Context, frame: &mut eframe::Frame| { if a.shelf.as_ref().is_none_or(|s| s.gen != gen) { return; } let t = match r { Some((h, f)) => { let t = a.little(gl, &h, &f, CARD_CAM); Thumb::Ready(frame.register_native_glow_texture(t), t) } None => Thumb::None }; a.shelf.as_mut().unwrap().thumbs[i] = t; }) as Apply })));
+            Box::new(move |a: &mut App, gl: &glow::Context, frame: &mut eframe::Frame| { if a.shelf.as_ref().is_none_or(|s| s.gen != gen) { return; } let t = match r { Some((h, f)) => { let t = a.little(gl, &h, &f, CARD_CAM, false); Thumb::Ready(frame.register_native_glow_texture(t), t) } None => Thumb::None }; a.shelf.as_mut().unwrap().thumbs[i] = t; }) as Apply })));
     }
     fn use_preset(&mut self, i: usize) {
         let s = self.shelf.as_mut().unwrap(); let (Some(k), Some(sl)) = (s.key, self.sliders.clone()) else { return }; s.making = Some(i); s.said = None; let (gen, rows) = (s.gen, s.rows.clone());

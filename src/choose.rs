@@ -92,12 +92,14 @@ impl App {
     pub(super) fn faces_saved(&mut self) { self.faced.undo.clear(); if let Some(c) = &mut self.choose { c.key = None; c.reading = None; c.ahead = None; c.said = None; } }
     pub(super) fn wait_for(&self, k: Key, n: Option<Npc>) { let mut p = self.core.as_ref().unwrap().pending.lock().unwrap(); match n { Some(n) => { p.insert(k, n); } None => { p.remove(&k); } } }
     /// Put another face on someone. `clean`: without the changes made on that face before. The change waits for Save like any other.
-    pub(super) fn use_face(&mut self, k: Key, set: Option<Pick>, clean: bool) {
+    pub(super) fn use_face(&mut self, k: Key, set: Option<Pick>, clean: bool) { let w = self.core.as_ref().and_then(|c| c.look(k)).and_then(|n| n.wear); self.face_and_clothes(k, set, clean, w); }
+    /// Clothes that were picked don't go with the face: they are given here.
+    fn face_and_clothes(&mut self, k: Key, set: Option<Pick>, clean: bool, wear: Option<Vec<Key>>) {
         let c = self.core.clone().unwrap(); if self.saving.is_some() { return; } let st = &c.store; let was = c.pending.lock().unwrap().get(&k).cloned(); let had = c.saved.lock().unwrap().get(&k).cloned();
         let here = (k, place_of(&st.pick(k), older(&c, k))); match was.clone().or(if st.pick_moved(k) { None } else { had.clone() }) { Some(n) => { self.faced.looks.insert(here, n); } None => { self.faced.looks.remove(&here); } }
         let old = match set { Some(p) => st.choose(k, p), None => st.put_pick(k, None) }; let to = (k, place_of(&st.pick(k), older(&c, k))); if clean { self.faced.looks.remove(&to); }
         let kept = self.faced.looks.get(&to).cloned(); let moved = st.pick_moved(k); let base = || scene::load(&c.game, &c.cache, st, k, false).map(|o| { let mut n = o.npc; tidy(&mut n); n });
-        let next = if moved || (clean && had.is_some()) { kept.or_else(base) } else { kept }.filter(|n| moved || had.as_ref().is_none_or(|h| !same_look(h, n)));
+        let next = if moved || (clean && had.is_some()) || had.as_ref().is_some_and(|h| h.wear != wear) { kept.or_else(base) } else { kept }.map(|n| Npc { wear: wear.clone(), ..n }).filter(|n| moved || had.as_ref().is_none_or(|h| !same_look(h, n)));
         let after = next.clone().or(had); self.wait_for(k, next); self.faced.past = None; let past = self.open.as_mut().filter(|o| o.key == k).map(|o| std::mem::take(&mut o.undo)).unwrap_or_default(); self.faced.undo.push(vec![Step { key: k, pick: old, look: was, after, past, all: None }]); self.misfits.retain(|x| *x != k || !st.is_chosen(k)); self.reopened(k); self.push(Job::Thumb(k));
     }
     /// The open person has another face to start from now.
@@ -107,6 +109,8 @@ impl App {
         let c = self.core.clone().unwrap(); let f = &self.choose.as_ref().unwrap().faces[i].r; if !f.top || f.head.fix.is_none() || c.look(k).is_some() || self.saving.is_some() { return; } let mut n = f.head.npc.clone(); tidy(&mut n);
         self.wait_for(k, Some(n.clone())); self.misfits.retain(|x| *x != k); self.dirty = true; self.faced.undo.push(vec![Step { key: k, pick: c.store.pick(k), look: None, after: Some(n), past: vec![], all: None }]);
     }
+    /// Back to how the load order has them, clothes included.
+    pub(super) fn to_plain(&mut self, k: Key) { self.face_and_clothes(k, Some(Pick::order()), true, None); }
     /// Back to the face the load order gives, without any changes.
     pub(super) fn to_order(&mut self, k: Key) { self.use_face(k, Some(Pick::order()), true); }
     fn undo_face(&mut self, gl: &glow::Context) {

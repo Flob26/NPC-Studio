@@ -8,7 +8,8 @@ pub struct Tint { pub index: u16, pub color: [u8; 4], pub value: f32, pub preset
 pub struct Npc {
     pub key: Key, pub edid: String, pub name: String, pub female: bool, pub flags: u32, pub template_flags: u16, pub template: Key, pub race: Key,
     pub parts: Vec<Key>, pub hair_color: Key, pub skin: Key, pub face_tex: Key, pub qnam: Option<[f32; 3]>, pub sliders: Vec<f32>, pub presets: Option<[u32; 4]>,
-    pub tints: Vec<Tint>, pub weight: f32, pub height: f32, pub plugin: u16,
+    pub tints: Vec<Tint>, pub weight: f32, pub height: f32, pub plugin: u16, /// clothes that were picked here; None: what the load order gives them
+    pub wear: Option<Vec<Key>>,
 }
 fn f(b: &[u8], i: usize) -> f32 { f32::from_bits(u32le(b.get(i * 4..).unwrap_or(&[]))) }
 pub fn npc_from(db: &Db, key: Key, l: Loc) -> Npc {
@@ -19,7 +20,7 @@ pub fn npc_from(db: &Db, key: Key, l: Loc) -> Npc {
             b"EDID" => n.edid = text(b), b"FULL" => n.name = db.name(key, l, &t, b),
             b"ACBS" => { n.flags = u32le(b); n.female = n.flags & 1 != 0; n.template_flags = b.get(18..20).map(|x| u16::from_le_bytes([x[0], x[1]])).unwrap_or(0); }
             b"TPLT" => n.template = db.resolve(p, u32le(b)), b"RNAM" => n.race = db.resolve(p, u32le(b)),
-            b"PNAM" => n.parts.push(db.resolve(p, u32le(b))), b"HCLF" => n.hair_color = db.resolve(p, u32le(b)),
+            b"PNAM" => n.parts.push(db.resolve(p, u32le(b))), b"HCLF" => n.hair_color = db.resolve(p, u32le(b)), b"DOFT" => n.wear = crate::wear::read(db, l, db.resolve(p, u32le(b))),
             b"WNAM" => n.skin = db.resolve(p, u32le(b)), b"FTST" => n.face_tex = db.resolve(p, u32le(b)),
             b"QNAM" => n.qnam = Some([f(b, 0), f(b, 1), f(b, 2)]).filter(|c| c.iter().all(|v| v.is_finite())),
             b"NAM6" => n.height = f(b, 0), b"NAM7" => n.weight = Some(f(b, 0)).filter(|w| w.is_finite()).unwrap_or(50.0),
@@ -39,7 +40,9 @@ pub fn npc(db: &Db, k: Key) -> Option<Npc> { let (t, l) = db.winner(k)?; (&t == 
 #[derive(Clone, Debug, Default)]
 pub struct HeadPart { pub key: Key, pub edid: String, pub name: String, pub model: String, pub flags: u8, pub kind: u32, pub extra: Vec<Key>, pub tris: [String; 3], pub texset: Key, pub color: Key, pub races: Key }
 impl HeadPart { /// the part that stands for no scar at all
-    pub fn no_scar(&self) -> bool { let e = self.edid.to_lowercase(); self.kind == 5 && (e.contains("noscar") || e.contains("nogash")) } }
+    pub fn no_scar(&self) -> bool { let e = self.edid.to_lowercase(); self.kind == 5 && (e.contains("noscar") || e.contains("nogash")) }
+    /// Is there anything to see? Some hair mods leave the hair itself empty and hang all of its meshes on it as extra parts.
+    pub fn has_mesh(&self, db: &Db) -> bool { !self.model.is_empty() || self.extra.iter().any(|e| head_part(db, *e).is_some_and(|x| !x.model.is_empty() && x.model != "meshes\\")) } }
 pub fn head_part(db: &Db, k: Key) -> Option<HeadPart> {
     let (t, l) = db.winner(k)?; if &t != b"HDPT" { return None; }
     let d = db.data(l); let p = l.plugin;
@@ -54,16 +57,20 @@ pub fn head_part(db: &Db, k: Key) -> Option<HeadPart> {
 /// May this race wear the part? Parts without a race list fit everyone.
 pub fn allowed(db: &Db, h: &HeadPart, race: Key) -> bool { !h.races.is_some() || db.winner(h.races).is_some_and(|(_, l)| subs(&db.data(l)).iter().any(|s| &s.0 == b"LNAM" && db.resolve(l.plugin, u32le(s.1)) == race)) }
 #[derive(Clone, Debug, Default)]
-pub struct TintMask { pub index: u16, pub file: String, pub kind: u16, pub default: Key, pub presets: Vec<(Key, f32, u16)> }
+pub struct TintMask { pub index: u16, pub file: String, pub kind: u16, pub default: Key, pub presets: Vec<(Key, f32, u16)>, /// what RaceMenu calls it, and the plugin that gave it to RaceMenu; empty for layers of the race
+    pub name: String, pub by: u16 }
 #[derive(Clone, Debug, Default)]
 pub struct RaceSex { pub parts: Vec<(u32, Key)>, pub tints: Vec<TintMask>, pub face_tex: Vec<Key>, pub default_tex: Key, pub hair_colors: Vec<Key>, pub presets: Vec<Key>, /// hair colour of everyone whose record names none
     pub hair_default: Key }
 #[derive(Clone, Debug, Default)]
-pub struct Race { pub key: Key, pub edid: String, pub name: String, pub flags: u32, pub skin: Key, pub morph_race: Key, pub sex: [RaceSex; 2] }
+pub struct Race { pub key: Key, pub edid: String, pub name: String, pub flags: u32, pub skin: Key, pub morph_race: Key, pub sex: [RaceSex; 2], /// tattoos that mods add through RaceMenu, the same for everyone
+    pub more: Arc<Vec<TintMask>> }
+impl Race { /// Every skin layer they can have: those of the race, then what RaceMenu adds.
+    pub fn layers(&self, female: bool) -> impl Iterator<Item = &TintMask> { self.sex[female as usize].tints.iter().chain(self.more.iter()) } }
 pub fn race(db: &Db, k: Key) -> Option<Race> { let (t, l) = db.winner(k)?; if &t != b"RACE" { return None; } race_from(db, k, l) }
 pub fn race_from(db: &Db, k: Key, l: Loc) -> Option<Race> {
     let d = db.data(l); let p = l.plugin;
-    let mut r = Race { key: k, skin: NONE, morph_race: NONE, ..Default::default() };
+    let mut r = Race { key: k, skin: NONE, morph_race: NONE, more: db.tattoos.clone(), ..Default::default() };
     r.sex.iter_mut().for_each(|s| { s.default_tex = NONE; s.hair_default = NONE; });
     let (mut head, mut sx, mut idx) = (false, 0usize, 0u32);
     for (t, b) in subs(&d) { match &t {
@@ -130,9 +137,12 @@ impl<T> Kept<T> {
 }
 pub struct Cache { tris: Kept<tri::Tri>, nifs: Kept<nif::Nif>, masks: Kept<Mask> }
 impl Default for Cache { fn default() -> Cache { Cache { tris: Kept::new(400 << 20), nifs: Kept::new(600 << 20), masks: Kept::new(200 << 20) } } }
-pub struct Mask { pub w: usize, pub h: usize, pub v: Vec<u8> }
+pub struct Mask { pub w: usize, pub h: usize, pub v: Vec<u8>, /// a picture's own colors; empty for a mask
+    pub rgb: Vec<[u8; 3]> }
 impl Cache {
-    pub fn mask(&self, v: &Vfs, p: &str) -> Option<Arc<Mask>> { self.masks.get(p, || v.read(p).and_then(|r| { let i = crate::dds::parse(&r)?.decode()?; Some((Mask { w: i.w, h: i.h, v: i.px.chunks_exact(4).map(|p| p[0]).collect() }, i.w * i.h)) })) }
+    pub fn mask(&self, v: &Vfs, p: &str) -> Option<Arc<Mask>> { self.masks.get(p, || v.read(p).and_then(|r| { let i = crate::dds::parse(&r)?.decode()?; Some((Mask { w: i.w, h: i.h, v: i.px.chunks_exact(4).map(|p| p[0]).collect(), rgb: vec![] }, i.w * i.h)) })) }
+    /// What a layer paints: a mask, or a picture whose see-through parts stay free.
+    pub fn layer(&self, v: &Vfs, m: &TintMask) -> Option<Arc<Mask>> { if m.kind != crate::tattoos::PICTURE { return self.mask(v, &m.file); } self.masks.get(&format!("picture {}", m.file), || v.read(&m.file).and_then(|r| { let i = crate::dds::parse(&r)?.decode()?; Some((Mask { w: i.w, h: i.h, v: i.px.chunks_exact(4).map(|p| p[3]).collect(), rgb: i.px.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect() }, i.w * i.h * 4)) })) }
     pub fn tri(&self, v: &Vfs, p: &str) -> Option<Arc<tri::Tri>> { self.tris.get(p, || v.read(p).and_then(|d| tri::parse(&d)).map(|t| { let n = (t.verts.len() + t.morphs.values().map(|m| m.len()).sum::<usize>()) * 12; (t, n) })) }
     pub fn nif(&self, v: &Vfs, p: &str) -> Option<Arc<nif::Nif>> { self.nifs.get(p, || v.read(p).and_then(|d| nif::parse(&d)).map(|m| { let n = m.shapes.iter().map(|s| s.pos.len() * 100 + s.tris.len() * 6).sum::<usize>() + 1000; (m, n) })) }
 }
@@ -176,10 +186,10 @@ pub(crate) fn blend(out: &mut [[f32; 3]], size: usize, m: &Mask, t: &Tint) {
     use rayon::prelude::*; let c = [t.color[0], t.color[1], t.color[2]].map(|c| c as f32 / 255.0);
     out.par_chunks_mut(size).enumerate().for_each(|(y, row)| for (x, o) in row.iter_mut().enumerate() {
         let a = if m.w == size && m.h == size { m.v[y * size + x] as f32 / 255.0 } else { sample(m, (x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32) } * t.value.min(1.0);
-        if a > 0.0 { for k in 0..3 { o[k] += (c[k] - o[k]) * a; } }
+        if a > 0.0 { let c = if m.rgb.is_empty() { c } else { let p = m.rgb[(((y as f32 + 0.5) / size as f32 * m.h as f32) as usize).min(m.h - 1) * m.w + (((x as f32 + 0.5) / size as f32 * m.w as f32) as usize).min(m.w - 1)]; [0, 1, 2].map(|k| c[k] * p[k] as f32 / 255.0) }; for k in 0..3 { o[k] += (c[k] - o[k]) * a; } }
     });
 }
-fn layer_order(r: &Race, female: bool) -> Vec<&TintMask> { let l = &r.sex[female as usize].tints; l.iter().filter(|m| m.kind == 6).chain(l.iter().filter(|m| m.kind != 6)).collect() }
+fn layer_order(r: &Race, female: bool) -> Vec<&TintMask> { r.layers(female).filter(|m| m.kind == 6).chain(r.layers(female).filter(|m| m.kind != 6)).collect() }
 /// The face's skin colour: the skin-tone layer blended over neutral grey. This is also what the body uses.
 pub fn skin_color(n: &Npc, r: &Race) -> Option<[f32; 3]> {
     r.sex[n.female as usize].tints.iter().filter(|m| m.kind == 6).find_map(|m| n.tints.iter().find(|t| t.index == m.index && t.value > 0.0)).map(|t| [0, 1, 2].map(|k| 0.5 + (t.color[k] as f32 / 255.0 - 0.5) * t.value.min(1.0)))
@@ -191,18 +201,18 @@ pub fn hair_tint_of(db: &Db, n: &Npc, r: &Race) -> Option<[f32; 3]> { hair_tint(
 pub fn skin_tint(n: &Npc, r: &Race) -> Option<[f32; 3]> { skin_color(n, r).or(n.qnam) }
 pub fn compose(g: &Game, c: &Cache, n: &Npc, r: &Race, size: usize) -> Vec<[f32; 3]> {
     let toned = skin_color(n, r).is_some(); let mut out = vec![if toned { [0.5; 3] } else { n.qnam.unwrap_or([0.5; 3]) }; size * size];
-    for m in layer_order(r, n.female) { let Some(t) = n.tints.iter().find(|t| t.index == m.index && t.value > 0.0) else { continue }; if let Some(k) = c.mask(&g.vfs, &m.file) { blend(&mut out, size, &k, t); } }
+    for m in layer_order(r, n.female) { let Some(t) = n.tints.iter().find(|t| t.index == m.index && t.value > 0.0) else { continue }; if let Some(k) = c.layer(&g.vfs, m) { blend(&mut out, size, &k, t); } }
     out
 }
 /// For faces whose exported skin was painted by hand: keep it, and lay only newly added layers on top.
 pub fn overlay(g: &Game, c: &Cache, base: &crate::dds::Image, old: &Npc, n: &Npc, r: &Race, size: usize) -> Vec<[f32; 3]> {
     let mut out: Vec<[f32; 3]> = (0..size * size).map(|i| { let (x, y) = (i % size * base.w / size, i / size * base.h / size); let p = (y * base.w + x) * 4; [0, 1, 2].map(|k| base.px[p + k] as f32 / 255.0) }).collect();
-    for m in layer_order(r, n.female) { let Some(t) = n.tints.iter().find(|t| t.index == m.index && t.value > 0.0) else { continue }; if old.tints.iter().any(|o| o.index == t.index && o.value > 0.0) { continue; } if let Some(k) = c.mask(&g.vfs, &m.file) { blend(&mut out, size, &k, t); } }
+    for m in layer_order(r, n.female) { let Some(t) = n.tints.iter().find(|t| t.index == m.index && t.value > 0.0) else { continue }; if old.tints.iter().any(|o| o.index == t.index && o.value > 0.0) { continue; } if let Some(k) = c.layer(&g.vfs, m) { blend(&mut out, size, &k, t); } }
     out
 }
 pub fn rgba(v: &[[f32; 3]]) -> Vec<u8> { v.iter().flat_map(|c| [c[0], c[1], c[2], 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect() }
 /// Texture size worth baking at: the largest mask in use, between 512 and 2048.
-pub fn tint_size(g: &Game, c: &Cache, n: &Npc, r: &Race) -> usize { r.sex[n.female as usize].tints.iter().filter(|m| n.tints.iter().any(|t| t.index == m.index && t.value > 0.0)).filter_map(|m| c.mask(&g.vfs, &m.file)).map(|m| m.w.max(m.h)).max().unwrap_or(512).next_power_of_two().clamp(512, 2048) }
+pub fn tint_size(g: &Game, c: &Cache, n: &Npc, r: &Race) -> usize { r.layers(n.female).filter(|m| n.tints.iter().any(|t| t.index == m.index && t.value > 0.0)).filter_map(|m| c.layer(&g.vfs, m)).map(|m| m.w.max(m.h)).max().unwrap_or(512).next_power_of_two().clamp(512, 2048) }
 pub fn sample(i: &Mask, u: f32, v: f32) -> f32 {
     let (x, y) = (u * i.w as f32 - 0.5, v * i.h as f32 - 0.5); let (x0, y0) = (x.floor(), y.floor()); let (fx, fy) = (x - x0, y - y0);
     let p = |x: f32, y: f32| i.v[(y.max(0.0) as usize).min(i.h - 1) * i.w + (x.max(0.0) as usize).min(i.w - 1)] as f32 / 255.0;

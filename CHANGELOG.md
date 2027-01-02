@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+- Added changing what people wear in the new Outfit tab: a whole outfit, or single pieces from head to feet, with pictures and search.
+- Added a full body preview with the outfit (thanks to Ding).
+- Added face tattoos from RaceMenu mods to the war paint menu.
+- Added a shape and triangle count for hair.
+- Fixed hair from some mods, such as Tullius Hair, missing from the menu.
+
 ## 1.2.1
 - Fixed eyes and eyelashes sticking out of the head after picking new eyes on faces from mods like Bijin.
 - Added the mod name to hair, beards, brows, eyes, scars, war paint and dirt (thanks to Ding).

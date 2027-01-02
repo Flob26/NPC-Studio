@@ -28,8 +28,12 @@ pub enum Why { /// another mod changed this person after the edit
     Newer, /// taken out of our mod in this session: inside MO2 the file below ours stays hidden until the program is started again
     Removed, /// version 0.4 could save the data of one face with the file of another
     Repair }
-pub const PLUGIN: &str = "NPC Studio.esp";
-pub const MOD: &str = "NPC Studio Output";
+/// A trial copy, built with NPCS_TRIAL set, keeps away from everything that belongs to the real one.
+const TRIAL: bool = option_env!("NPCS_TRIAL").is_some();
+pub const PLUGIN: &str = if TRIAL { "NPC Studio Outfit Test.esp" } else { "NPC Studio.esp" };
+pub const MOD: &str = if TRIAL { "NPC Studio Outfit Test" } else { "NPC Studio Output" };
+/// The folder for settings.
+pub const ROOM: &str = if TRIAL { "NPC Studio Outfit Test" } else { "NPC Studio" };
 pub struct Report { /// people whose change could not be saved, and why; they stay as they were
     pub refused: Vec<(Key, String)>, pub people: usize, pub removed: usize, pub first: bool, pub looks: HashMap<Key, Npc>, pub warnings: Vec<String>, /// plugins the saved mod depends on
     pub needs: Vec<String> }
@@ -98,15 +102,17 @@ impl Store {
     }
     pub fn use_new(&self, k: Key, on: bool) { if let Some(s) = self.stale.write().unwrap().get_mut(&k) { s.on_new = on; } }
     /// Everyone already in our plugin.
-    pub fn looks(&self, db: &Db) -> HashMap<Key, Npc> { let Some(me) = db.plugin_index(&self.plugin) else { return HashMap::new() }; db.recs.iter().filter(|(_, r)| &r.0 == b"NPC_").filter_map(|(k, r)| r.1.iter().find(|l| l.plugin == me).map(|l| { let mut n = npc_from(db, *k, *l); tidy(&mut n); (*k, n) })).collect() }
+    pub fn looks(&self, db: &Db) -> HashMap<Key, Npc> { let Some(me) = db.plugin_index(&self.plugin) else { return HashMap::new() }; let tattoos = self.tattooed(db); db.recs.iter().filter(|(_, r)| &r.0 == b"NPC_").filter_map(|(k, r)| r.1.iter().find(|l| l.plugin == me).map(|l| { let mut n = npc_from(db, *k, *l); tidy(&mut n); (*k, n) })).map(|(k, mut n)| { n.tints.extend(tattoos.get(&k).into_iter().flatten().cloned()); (k, n) }).collect() }
 }
 /// Unused values are stored as huge numbers; show and compare them as zero.
 pub fn tidy(n: &mut Npc) { if !n.sliders.is_empty() { n.sliders.resize(19, 0.0); for s in &mut n.sliders { if !s.is_finite() || s.abs() > 1e6 { *s = 0.0; } } } }
 pub fn same_look(a: &Npc, b: &Npc) -> bool {
     let s = |n: &Npc, i: usize| n.sliders.get(i).copied().filter(|v| v.is_finite() && v.abs() < 1e6).unwrap_or(0.0); let p = |n: &Npc, i: usize| n.presets.map(|p| p[i]).filter(|v| *v != u32::MAX).unwrap_or(0);
     let t = |n: &Npc| { let mut v: Vec<(u16, [u8; 3], i32)> = n.tints.iter().filter(|t| t.value > 0.0).map(|t| (t.index, [t.color[0], t.color[1], t.color[2]], (t.value * 100.0).round() as i32)).collect(); v.sort(); v }; let k = |n: &Npc| { let mut v = n.parts.clone(); v.sort(); v };
-    (0..18).all(|i| (s(a, i) - s(b, i)).abs() < 1e-4) && [0, 2, 3].iter().all(|i| p(a, *i) == p(b, *i)) && t(a) == t(b) && k(a) == k(b) && a.hair_color == b.hair_color && (a.weight - b.weight).abs() < 1e-3
+    (0..18).all(|i| (s(a, i) - s(b, i)).abs() < 1e-4) && [0, 2, 3].iter().all(|i| p(a, *i) == p(b, *i)) && t(a) == t(b) && k(a) == k(b) && a.hair_color == b.hair_color && (a.weight - b.weight).abs() < 1e-3 && a.wear == b.wear
 }
+/// The same without the clothes, which are not in the files of the face.
+fn same_face(a: &Npc, b: &Npc) -> bool { same_look(a, &Npc { wear: a.wear.clone(), ..b.clone() }) }
 /// The exported face mesh for an edited head.
 pub fn mesh(g: &Game, o: &Head, h: &Head, tint_path: Option<&str>) -> Result<Vec<u8>, String> {
     let base = match &o.mesh { Some(m) if o.exported => Some(Doc::parse(m).ok_or("The original face is in an old format and cannot be saved.")?), _ => None };
@@ -129,9 +135,9 @@ pub fn mesh(g: &Game, o: &Head, h: &Head, tint_path: Option<&str>) -> Result<Vec
 }
 fn who(n: &Npc) -> &str { if n.name.is_empty() { &n.edid } else { &n.name } }
 fn and(v: &[&str]) -> String { match v { [] => "a mod".into(), [a] => a.to_string(), [a @ .., b] => format!("{} and {b}", a.join(", ")) } }
-/// Someone who wears parts from a switched-off mod, without them. The kinds that nothing was put in place of come from `base`, the person without our edits.
+/// Someone who wears parts or clothes from a switched-off mod, without them. The kinds that nothing was put in place of come from `base`, the person without our edits.
 pub fn without_missing(db: &Db, base: &Npc, n: &Npc) -> (Npc, bool) {
-    let mut m = n.clone(); m.parts.retain(|k| *k != NONE); if !m.hair_color.is_some() { m.hair_color = base.hair_color; } if m.parts.len() == n.parts.len() { return (m, false); } let kind = |k: &Key| head_part(db, *k).map(|h| h.kind); let have: Vec<u32> = m.parts.iter().filter_map(kind).collect(); let mut gap = false;
+    let mut m = n.clone(); m.parts.retain(|k| *k != NONE); if !m.hair_color.is_some() { m.hair_color = base.hair_color; } if m.wear.iter().flatten().any(|k| db.winner(*k).is_none_or(|x| &x.0 != b"ARMO")) { m.wear = base.wear.clone(); } if m.parts.len() == n.parts.len() { return (m, false); } let kind = |k: &Key| head_part(db, *k).map(|h| h.kind); let have: Vec<u32> = m.parts.iter().filter_map(kind).collect(); let mut gap = false;
     for k in &base.parts { if kind(k).is_some_and(|x| x != 0 && !have.contains(&x)) { m.parts.push(*k); gap = true; } } (m, gap)
 }
 /// Who in our mod wears something from a switched-off mod, and how many people were added by one.
@@ -142,6 +148,7 @@ pub fn torn(g: &Game, st: &Store) -> (Vec<Key>, usize) {
 fn record(db: &Db, st: &Store, k: Key, n: &mut Npc) -> Result<espw::Rec, String> {
     let l = scene::carried(db, st, k).ok_or("this person is not in your load order any more")?; if db.flags(l) & 0x20 != 0 { return Err(format!("{} takes this person out of the game", db.plugins[l.plugin as usize].name)); }
     let base = npc_from(db, k, l); let r = race(db, n.race).ok_or("the race is missing from your load order")?; let own = scene::base_npc(db, st, k).unwrap_or_else(|| base.clone()); n.qnam = if skin_color(n, &r) != skin_color(&own, &r) { skin_color(n, &r).or(own.qnam) } else { own.qnam }; n.face_tex = own.face_tex; n.skin = own.skin;
+    if let Some(w) = &n.wear { if crate::wear::borrows(&base) { return Err("they share their clothes with somebody else, so they can't have their own. Reset their outfit".into()); } if w.iter().any(|k| db.winner(*k).is_none_or(|x| &x.0 != b"ARMO")) { return Err("the mod of the clothes you picked is switched off. Switch it on again, or pick other clothes".into()); } }
     let mut rec = espw::carry(db, k, l).map_err(|e| format!("the data from {} can't be used ({e})", db.plugins[l.plugin as usize].name))?; rec.restyle(n, &base); Ok(rec)
 }
 fn named(refused: HashMap<Key, String>, edits: &HashMap<Key, Npc>) -> Vec<(Key, String)> { let mut v: Vec<(Key, String)> = refused.into_iter().map(|(k, e)| (k, format!("{}: {e}", who(&edits[&k])))).collect(); v.sort_by(|a, b| a.1.cmp(&b.1)); v }
@@ -151,7 +158,7 @@ struct One { files: Vec<(String, Data)>, keeps: Vec<(String, Data)>, /// kept fi
 fn one(g: &Game, c: &Cache, st: &Store, aside: &Aside, k: Key, n: &mut Npc, had: bool) -> Result<One, String> {
     let db = &g.db; let mut a = One { files: vec![], keeps: vec![], lose: vec![], drop: vec![], back: false }; let pick = st.pick(k); let face = pick.as_ref().filter(|p| p.is_face()); let there = |f: &str| pick.as_ref().and_then(|p| st.chosen_file(g, p, f)).is_some();
     let o = scene::load(g, c, st, k, true).ok_or("the files of this face are missing or damaged. Reinstall the mod it comes from, or choose another face")?; let (mp, tp) = facegen_paths(db, k);
-    { let (m, gap) = without_missing(db, &o.npc, n); if gap { let off = db.plugin_index(&st.plugin).map(|i| db.plugins[i as usize].missing.clone()).unwrap_or_default(); return Err(format!("this person wears parts from {}, which is switched off. Switch it on again and start NPC Studio again, or give them other parts", and(&off.iter().map(|s| s.as_str()).collect::<Vec<_>>()))); } *n = m; }
+    { let (m, gap) = without_missing(db, &o.npc, n); if gap { let off = db.plugin_index(&st.plugin).map(|i| db.plugins[i as usize].missing.clone()).unwrap_or_default(); return Err(format!("this person wears parts from {}, which is switched off. Switch it on again and start NPC Studio again, or give them other parts", and(&off.iter().map(|s| s.as_str()).collect::<Vec<_>>()))); } *n = Npc { wear: n.wear.clone(), ..m }; }
     if same_look(&o.npc, n) && o.fix.is_none() && face.is_none() { a.back = true; if had { a.drop.extend([mp, tp]); } return Ok(a); }
     let h = scene::dress(g, c, &o, n, None); let lost = scene::missing(g, &o, &h);
     if !lost.is_empty() { return Err(format!("the files for {} are missing from your load order", lost.join(", "))); }
@@ -168,7 +175,7 @@ fn one(g: &Game, c: &Cache, st: &Store, aside: &Aside, k: Key, n: &mut Npc, had:
     let again = face.filter(|p| st.vortex.is_some() && !skin && matches!(p.base, crate::chosen::Base::Kept(_)) && !there(&tp)).and_then(|p| crate::faces::versions(g, st, k).into_iter().find(|v| v.from == p.from)).map(|v| crate::chosen::Pick::new(db, v)).filter(|p| st.chosen_file(g, p, &tp).is_some());
     let own = again.as_ref().or(face.filter(|_| !skin && there(&tp))); let paint = own.is_none() && (skin || !o.exported || face.is_some());
     if let Some(p) = face { if own.is_some() { a.lose.push(tp.clone()); } else if there(&tp) && (st.pick_moved(k) || !st.keep(&tp).is_file()) { a.keeps.push((tp.clone(), Data::Chosen(p.clone()))); } }
-    a.files.push((mp, match face.filter(|_| !paint && same_look(&o.npc, n)) { Some(p) => Data::Chosen(p.clone()), None => aside.data(mesh(g, &o, &h, paint.then_some(tp.as_str()))?) }));
+    a.files.push((mp, match face.filter(|_| !paint && same_face(&o.npc, n)) { Some(p) => Data::Chosen(p.clone()), None => aside.data(mesh(g, &o, &h, paint.then_some(tp.as_str()))?) }));
     if let Some(p) = own { a.files.push((tp, Data::Chosen(p.clone()))); } else if paint {
         let s = tint_size(g, c, n, &o.race).max(o.paint.as_ref().map(|p| p.w.max(p.h).min(2048)).unwrap_or(0)).next_power_of_two(); let px = rgba(&scene::paint(g, c, &o, n, s)); let d = bc7::dds(s, &px);
         let i = dds::parse(&d).and_then(|d| d.decode()).ok_or("the new skin could not be read back")?; let e = (i.px.iter().zip(&px).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / px.len() as f64).sqrt(); if e > 3.0 { return Err("the skin texture did not save correctly".into()); }
@@ -183,6 +190,7 @@ pub fn save(g: &Game, c: &Cache, st: &Store, saved: &HashMap<Key, Npc>, edits: &
     let aside = Aside::new(); let mut warnings = vec![]; let first = !st.real(&st.dir.join(&st.plugin)).exists(); let done = std::sync::atomic::AtomicUsize::new(0); let total = edits.len(); step(0, total);
     // what our plugin says about everyone now. People who need a switched-off mod can't be read in full, so their records are taken over as they are
     let mut lost = espw::Lost::default(); let old: Vec<espw::Rec> = disk.as_deref().and_then(espw::read).map(|o| o.recs(db, &mut lost)).unwrap_or_default(); let (mut as_is, mut strangers): (HashMap<Key, espw::Rec>, Vec<espw::Rec>) = Default::default(); let mut left: Vec<(String, u32)> = vec![];
+    let had: HashMap<Key, u32> = old.iter().filter_map(|r| Some((r.key, r.outfit()?))).collect(); // their outfits keep their numbers
     for r in old { match lost.name(r.key) { None => { as_is.insert(r.key, r); } Some(p) if st.safe.is_without(p) => left.push((p.into(), r.key.id)), Some(_) => strangers.push(r) } }
     // everyone is worked out on their own, several at a time; what comes out does not depend on the order
     let mut keys: Vec<Key> = edits.keys().copied().collect(); keys.sort(); use rayon::prelude::*;
@@ -200,7 +208,7 @@ pub fn save(g: &Game, c: &Cache, st: &Store, saved: &HashMap<Key, Npc>, edits: &
         }
         if let Some((k, e)) = bad { good.remove(&k); refused.insert(k, e); continue; }
         for k in gone { let n = looks.remove(&k); warnings.push(format!("{} is no longer in your load order, so their look was left out.", n.map(|n| who(&n).to_string()).unwrap_or_else(|| db.label(k)))); }
-        recs.extend(strangers.iter().cloned()); let raw = espw::plugin(db, &lost, &recs, "NPC Studio", "Faces edited with NPC Studio")?; same.extend(strangers.iter().map(|r| (r.key, r.clone())));
+        recs.extend(strangers.iter().cloned()); espw::number(&mut recs, &had)?; let raw = espw::plugin(db, &lost, &recs, "NPC Studio", "Faces edited with NPC Studio")?; same.extend(strangers.iter().map(|r| (r.key, r.clone())));
         match check(db, st, &raw, &looks, &same, &lost) { Ok(n) => break (raw, n, looks), Err((Some(k), e)) if good.contains_key(&k) => { good.remove(&k); refused.insert(k, e); } Err((k, e)) => return Err(match k.and_then(|k| looks.get(&k)) { Some(n) => format!("{}: {e}. Nothing was saved", who(n)), None => format!("{e}. Nothing was saved") }) }
     };
     // everything is built and checked; only now touch the mod
@@ -216,6 +224,7 @@ pub fn save(g: &Game, c: &Cache, st: &Store, saved: &HashMap<Key, Npc>, edits: &
         let mut v: Vec<String> = looks.keys().filter_map(|k| { let t = facegen_paths(db, *k).1; match good.get(k) { Some(a) => a.files.iter().any(|f| f.0 == t), None => there(&t) }.then_some(t) }).chain(off.into_iter().filter(there)).collect(); v.sort();
         let s = format!("# The skins NPC Studio made for your mod. It uses this list to see whether one is gone.\r\n{}", v.iter().map(|t| format!("{t}\r\n")).collect::<String>()); plan.push((st.own().join(SKINS), safe::Do::Write(Box::new(move || Ok(s.clone().into_bytes().into())))));
     }
+    if let Some((p, s)) = st.tattoos(db, &looks, &|k| good.contains_key(&k)) { plan.push((p, safe::Do::Write(Box::new(move || Ok(s.clone().into_bytes().into()))))); }
     if let Some((p, s)) = st.list(db, &looks, &refused) { plan.push((p, safe::Do::Write(Box::new(move || Ok(s.clone().into_bytes().into()))))); }
     plan.push((st.dir.join(&st.plugin), safe::Do::Write(Box::new(move || Ok(raw.into())))));
     for a in good.values() { for f in &a.drop { plan.push((st.dir.join(os(f)), safe::Do::Withdraw(Some(st.keep(f))))); } }
@@ -235,8 +244,8 @@ pub fn verify(g: &Game, st: &Store, looks: &HashMap<Key, Npc>) -> Result<(Vec<St
 }
 /// Everything about a person that is not their look, compared between our plugin and the record it should come from. None: one of them can't be read in full.
 fn same_rest(db: &Db, st: &Store, d: &Db, me: u16, k: Key) -> Option<bool> {
-    const LOOK: [&str; 10] = ["PNAM", "HCLF", "QNAM", "NAM9", "NAMA", "TINI", "TINC", "TINV", "TIAS", "NAM7"]; let mine = d.recs.get(&k)?.1.iter().find(|l| l.plugin == me)?; let old = scene::carried(db, st, k)?; let chosen = st.is_chosen(k) || st.outdated(k).is_some();
-    let f = |v: Vec<(String, Vec<u8>, Vec<Key>)>| v.into_iter().filter(|x| !LOOK.contains(&x.0.as_str()) && !(chosen && (x.0 == "FTST" || x.0 == "WNAM"))).collect::<Vec<_>>(); Some(f(espw::fields(db, old).ok()?) == f(espw::fields(d, *mine).ok()?))
+    const LOOK: [&str; 10] = ["PNAM", "HCLF", "QNAM", "NAM9", "NAMA", "TINI", "TINC", "TINV", "TIAS", "NAM7"]; let mine = d.recs.get(&k)?.1.iter().find(|l| l.plugin == me)?; let old = scene::carried(db, st, k)?; let chosen = st.is_chosen(k) || st.outdated(k).is_some(); let dressed = npc_from(d, k, *mine).wear.is_some();
+    let f = |v: Vec<(String, Vec<u8>, Vec<Key>)>| v.into_iter().filter(|x| !LOOK.contains(&x.0.as_str()) && !(chosen && (x.0 == "FTST" || x.0 == "WNAM")) && !(dressed && x.0 == "DOFT")).collect::<Vec<_>>(); Some(f(espw::fields(db, old).ok()?) == f(espw::fields(d, *mine).ok()?))
 }
 /// People in our mod whose other data (stats, gear, schedule) another mod changed since the last save. Saving again brings them up to date.
 pub fn behind(g: &Game, st: &Store) -> Vec<Key> {
@@ -268,9 +277,9 @@ fn read_back(db: &Db, st: &Store, raw: &[u8], looks: &HashMap<Key, Npc>, same: O
     for (k, n) in looks {
         let e = |s: &str| (Some(*k), s.to_string()); let mine = d.recs.get(k).and_then(|r| r.1.iter().find(|l| l.plugin == me)).ok_or(e("missing from the plugin"))?; seen += 1; if same.is_some_and(|s| s.contains_key(k)) { continue; }
         if same.is_some() && same_rest(db, st, &d, me, *k) != Some(true) { return Err(e("something other than the look changed")); }
-        let got = npc_from(&d, *k, *mine); if !same_look(&got, n) || got.face_tex != n.face_tex || got.skin != n.skin { return Err(e("the look did not survive saving")); }
+        let got = npc_from(&d, *k, *mine); if !same_look(&got, &crate::tattoos::without(n)) || got.face_tex != n.face_tex || got.skin != n.skin { return Err(e("the look did not survive saving")); }
     }
-    if d.recs.values().flat_map(|r| &r.1).filter(|l| l.plugin == me).count() != seen { return Err((None, "The plugin contains someone it should not".into())); } Ok((d.masters(name), missing))
+    if d.recs.values().filter(|r| &r.0 == b"NPC_").flat_map(|r| &r.1).filter(|l| l.plugin == me).count() != seen { return Err((None, "The plugin contains someone it should not".into())); } Ok((d.masters(name), missing))
 }
 #[cfg(test)]
 mod tests {
@@ -293,6 +302,14 @@ mod tests {
         let hit: Vec<u8> = { let mut v = vec![0u8; 44]; v[8..12].copy_from_slice(&0x0100_0005u32.to_le_bytes()); v[28..32].copy_from_slice(&0x0100_0006u32.to_le_bytes()); v[32..36].copy_from_slice(&1.0f32.to_le_bytes()); v };
         let mut d = db(&["A.esm", "B.esp", "S.esp"]); d.add(&Vfs::default(), "Who.esp", Some(plugin(&["A.esm", "S.esp"], vec![rec(0x10, [sub("VMAD", &script), sub("ATKD", &hit), sub("EDID", b"x\0")].concat())]))); let k = Key { plugin: 0, id: 0x10 }; let l = *d.recs[&k].1.last().unwrap();
         let r = espw::carry(&d, k, l).unwrap(); let raw = espw::plugin(&d, &Default::default(), &[r], "x", "y").unwrap(); let f = espw::fields(&d, l).unwrap(); d.add(&Vfs::default(), PLUGIN, Some(raw.clone())); let mine = *d.recs[&k].1.last().unwrap(); assert_eq!(d.plugins[mine.plugin as usize].name, PLUGIN); assert!(espw::fields(&d, mine).unwrap() == f); assert_eq!((f[0].2.len(), f[1].2.len()), (3000, 2)); assert!(espw::read(&raw).is_some());
+    }
+    /// Clothes that were picked come back from our plugin, keep their number, and stay while their mod is off.
+    #[test] fn own_clothes() {
+        let d = || db(&["A.esm", "Who.esp", "Dress.esp"]); let k = |plugin, id| Key { plugin, id }; let robe = vec![k(2, 5), k(0, 6)]; let dressed = |p: Key, w: &[Key]| { let mut r = espw::Rec::bare(p); r.restyle(&Npc { wear: Some(w.to_vec()), ..Npc::default() }, &Npc::default()); r };
+        let mut v = vec![dressed(k(1, 0x20), &robe), dressed(k(0, 0x10), &[]), espw::Rec::bare(k(0, 0x30))]; espw::number(&mut v, &[(k(1, 0x20), 0x900)].into()).unwrap(); assert_eq!(v.iter().map(|r| r.outfit()).collect::<Vec<_>>(), [Some(0x900), Some(0x800), None]);
+        let raw = espw::plugin(&d(), &Default::default(), &v, "x", "y").unwrap(); let mut full = d(); full.add(&Vfs::default(), PLUGIN, Some(raw.clone())); assert!(full.problems.is_empty()); let l = |k: Key| npc_from(&full, k, *full.recs[&k].1.last().unwrap()).wear; assert_eq!((l(k(1, 0x20)), l(k(0, 0x10)), l(k(0, 0x30))), (Some(robe), Some(vec![]), None));
+        let off = db(&["A.esm", "Who.esp"]); let mut lost = Default::default(); let recs = espw::read(&raw).unwrap().recs(&off, &mut lost); assert_eq!((recs.len(), recs.iter().filter(|r| r.off_look()).count()), (3, 1)); let raw = espw::plugin(&off, &lost, &recs, "x", "y").unwrap(); let mut none = Default::default(); let mut back = espw::read(&raw).unwrap().recs(&d(), &mut none); back.sort_by_key(|r| v.iter().position(|x| x.key == r.key)); assert_eq!(back, v);
+        let mut many: Vec<_> = (1..2050).map(|i| dressed(k(0, i), &[])).collect(); assert!(espw::number(&mut many, &Default::default()).is_err()); many.pop(); assert!(espw::number(&mut many, &Default::default()).is_ok());
     }
     #[test] fn too_many_mods() { let names: Vec<String> = (0..300).map(|i| format!("M{i}.esp")).collect(); let d = db(&names.iter().map(|s| s.as_str()).collect::<Vec<_>>()); let rec = |i: u16| espw::Rec::bare(Key { plugin: i, id: 1 }); assert!(espw::plugin(&d, &Default::default(), &(0..253).map(rec).collect::<Vec<_>>(), "", "").is_ok()); assert!(espw::plugin(&d, &Default::default(), &(0..254).map(rec).collect::<Vec<_>>(), "", "").is_err()); }
 }

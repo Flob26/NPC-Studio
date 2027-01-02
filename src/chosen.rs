@@ -90,7 +90,7 @@ pub fn graft(db: &Db, now: &Npc, face: &Npc) -> Npc {
     if face.race != now.race { if let (Some(a), Some(b)) = (race(db, face.race), race(db, now.race)) { let (a, b) = (&a.sex[now.female as usize], &b.sex[now.female as usize]);
         // what the face's own race wears by itself has to be named now, and skin layers are numbered differently for each race
         let have: Vec<u32> = n.parts.iter().filter_map(|k| head_part(db, *k)).map(|h| h.kind).collect(); for (_, k) in &a.parts { if head_part(db, *k).is_some_and(|h| h.kind == 0 || !have.contains(&h.kind)) && !n.parts.contains(k) && !b.parts.iter().any(|p| p.1 == *k) { n.parts.push(*k); } }
-        let file = |s: &RaceSex, i: u16| s.tints.iter().find(|m| m.index == i).map(|m| m.file.clone()); n.tints.retain(|t| file(a, t.index).is_some() && file(a, t.index) == file(b, t.index)); if !n.hair_color.is_some() { n.hair_color = a.hair_default; } }
+        let file = |s: &RaceSex, i: u16| s.tints.iter().find(|m| m.index == i).map(|m| m.file.clone()); n.tints.retain(|t| crate::tattoos::added(t.index) || file(a, t.index).is_some() && file(a, t.index) == file(b, t.index)); if !n.hair_color.is_some() { n.hair_color = a.hair_default; } }
         // with a skin that is not made for their race they would have no body
         if n.skin.is_some() && crate::body::bare(db, n.skin, now.race, now.female).is_none() { n.skin = now.skin; } } n
 }
@@ -124,14 +124,14 @@ pub fn write_look(db: &Db, n: &Npc) -> String {
     let k = |k: Key| format!("{}|{:06X}", db.plugins[k.plugin as usize].name, k.id); let nums = |v: &[f32]| v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" "); let mut s = "# The chosen face as its mod made it. NPC Studio needs this file.\r\n".to_string(); let mut add = |a: &str, b: String| s += &format!("{a} = {b}\r\n");
     for (a, x) in [("race", n.race), ("hair color", n.hair_color), ("head texture", n.face_tex), ("skin", n.skin)] { if x.is_some() { add(a, k(x)); } } for p in n.parts.iter().filter(|p| p.is_some()) { add("part", k(*p)); }
     add("weight", n.weight.to_string()); if let Some(q) = n.qnam { add("tone", nums(&q)); } if !n.sliders.is_empty() { add("sliders", nums(&n.sliders)); } if let Some(p) = n.presets { add("shapes", p.map(|v| v.to_string()).join(" ")); }
-    for t in &n.tints { let c = t.color; add("layer", format!("{} {} {} {} {} {} {}", t.index, c[0], c[1], c[2], c[3], t.value, t.preset)); } s
+    for t in &n.tints { if let Some(l) = crate::tattoos::line(db, t) { add("tattoo", l); continue; } let c = t.color; add("layer", format!("{} {} {} {} {} {} {}", t.index, c[0], c[1], c[2], c[3], t.value, t.preset)); } s
 }
 pub fn read_look(db: &Db, k: Key, female: bool, s: &str) -> Npc {
     let mut n = Npc { key: k, female, race: NONE, hair_color: NONE, face_tex: NONE, skin: NONE, template: NONE, weight: 50.0, height: 1.0, ..Default::default() }; let nums = |v: &str| v.split_whitespace().filter_map(|x| x.parse::<f32>().ok()).collect::<Vec<f32>>();
     for (a, b) in s.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('=')) { let v = nums(b); match a.trim() {
         "race" => n.race = key(db, b), "hair color" => n.hair_color = key(db, b), "head texture" => n.face_tex = key(db, b), "skin" => n.skin = key(db, b), "part" => { let k = key(db, b); if k != NONE { n.parts.push(k); } }
         "weight" => n.weight = v.first().copied().unwrap_or(50.0), "tone" => if let [r, g, b] = v[..] { n.qnam = Some([r, g, b]) }, "sliders" => n.sliders = v, "shapes" => { let p: Vec<u32> = b.split_whitespace().filter_map(|x| x.parse().ok()).collect(); if let [a, b, c, d] = p[..] { n.presets = Some([a, b, c, d]) } }
-        "layer" => if let [i, r, g, b, a, value, preset] = v[..] { n.tints.push(Tint { index: i as u16, color: [r as u8, g as u8, b as u8, a as u8], value, preset: preset as i16 }) }, _ => {} } } n
+        "tattoo" => n.tints.extend(crate::tattoos::tint(db, b)), "layer" => if let [i, r, g, b, a, value, preset] = v[..] { n.tints.push(Tint { index: i as u16, color: [r as u8, g as u8, b as u8, a as u8], value, preset: preset as i16 }) }, _ => {} } } n
 }
 #[cfg(test)]
 mod tests {

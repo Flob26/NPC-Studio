@@ -32,7 +32,7 @@ impl App {
     /// The same menu for the person who is open now, unless they can't have one.
     pub(super) fn reopen(&mut self, gl: &glow::Context, h: Held) {
         let (Some(c), Some(o)) = (&self.core, &self.open) else { return }; let sex = if o.now.female { 4 } else { 2 };
-        let can = match h.slot { Slot::Part(4) if o.now.female => false, Slot::Part(k) => own(&c.game.db, &o.orig, &o.now, k).is_some() || c.parts.iter().any(|p| p.kind == k && p.flags & sex != 0 && allowed(&c.game.db, p, o.now.race)), Slot::Paint(k) => !layers(o, k).is_empty() }; if !can { return; }
+        let can = match h.slot { Slot::Part(4) if o.now.female => false, Slot::Part(k) => own(&c.game.db, &o.orig, &o.now, k).is_some() || c.parts.iter().any(|p| p.kind == k && p.flags & sex != 0 && allowed(&c.game.db, p, o.now.race)), Slot::Paint(k) => !layers(o, k).is_empty(), Slot::Wear(_) => true }; if !can { return; }
         self.part_mod = h.from.clone(); self.open_picker(gl, h.slot); if self.part_mod.is_none() { self.held_mod = h.from; } if let Some(p) = &mut self.picker { p.search = h.search; }
     }
     pub(super) fn target_name(&self) -> String { let c = self.core.as_ref().unwrap(); self.target().and_then(|k| c.people.iter().find(|p| p.key == k)).map(|p| p.name.clone()).unwrap_or_default() }

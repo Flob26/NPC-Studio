@@ -12,7 +12,7 @@ pub struct Vfs { roots: Vec<PathBuf>, loose: Option<HashMap<String, PathBuf>>, p
 /// Where a file is instead: the first of these that is there. `only`: when none is, there is no loose file, whatever the folders below say.
 pub struct Over { pub at: Vec<PathBuf>, pub only: bool }
 
-const FOLDERS: [&str; 4] = ["meshes", "textures", "strings", "skse"];
+const FOLDERS: [&str; 5] = ["meshes", "textures", "strings", "skse", "scripts"];
 
 pub(crate) fn walk(dir: &Path, rel: &str, out: &mut HashMap<String, PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };

@@ -39,7 +39,7 @@ impl App {
     }
     fn crowd_done(&mut self, gl: &glow::Context, v: Vec<(Key, Made)>) {
         let c = self.core.clone().unwrap(); let st = &c.store; let (mut steps, mut had_one, mut none, mut failed) = (vec![], 0, 0, 0);
-        for (k, m) in v { let (p, base) = match m { Made::Done(p, n) => (*p, *n), Made::Fine => { had_one += 1; continue } Made::No => { none += 1; continue } Made::Failed(e) => { failed += 1; log(&format!("high poly head for {}: {e}", c.game.db.edid(k))); continue } };
+        for (k, m) in v { let (p, base) = match m { Made::Done(p, n) => (*p, Npc { wear: c.look(k).and_then(|n| n.wear), ..*n }), Made::Fine => { had_one += 1; continue } Made::No => { none += 1; continue } Made::Failed(e) => { failed += 1; log(&format!("high poly head for {}: {e}", c.game.db.edid(k))); continue } };
             let was = c.pending.lock().unwrap().get(&k).cloned(); let had = c.saved.lock().unwrap().get(&k).cloned(); let (pick, look) = (st.pick(k), c.look(k)); let here = (k, place_of(&pick, older(&c, k)));
             match was.clone().or(if st.pick_moved(k) { None } else { had.clone() }) { Some(n) => { self.faced.looks.insert(here, n); } None => { self.faced.looks.remove(&here); } }
             let old = st.choose(k, p); self.faced.looks.remove(&(k, place_of(&st.pick(k), older(&c, k)))); let next = Some(base).filter(|n| st.pick_moved(k) || had.as_ref().is_none_or(|h| !same_look(h, n))); let after = next.clone().or(had);

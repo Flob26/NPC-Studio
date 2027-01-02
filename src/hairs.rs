@@ -45,6 +45,8 @@ pub fn on_head(db: &Db, h: &Head) -> Option<Key> {
     let says = asked(db, &h.npc, &h.race); let v: Vec<Key> = h.pieces.iter().filter(|p| p.slot == HAIR).filter_map(|p| p.part.as_ref()).filter(|q| q.kind == HAIR && q.flags & 8 == 0).map(|q| q.key).collect();
     if says.is_some_and(|s| v.contains(&s)) { says } else { v.first().copied().or(says) }
 }
+/// How many shapes and triangles the hair on a head is made of, with its hairline and other extra parts. The collision helpers of physics hair are never drawn and don't count.
+pub fn size(h: &Head) -> (usize, usize) { h.pieces.iter().filter(|p| p.slot == HAIR && p.shape.mat.is_some()).fold((0, 0), |n, p| (n.0 + 1, n.1 + p.shape.tris.len())) }
 #[cfg(test)]
 mod tests {
     use super::*;

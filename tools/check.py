@@ -6,7 +6,7 @@ expect.json: {"in": ["plugin|id", ...], "out": [...]}  (ids as 6 hex digits, low
 import sys, os, struct, zlib, json, collections, math
 data, inst, prof, out = sys.argv[1:5]
 expect = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}
-OURS = 'npc studio.esp'; OFF = os.environ.get('OFF') == '1'
+OURS = os.environ.get('PLUGIN', 'NPC Studio.esp').lower(); OFF = os.environ.get('OFF') == '1'
 bad = []; notes = collections.Counter()
 def err(who, w): bad.append((who, w))
 def lines(p):
@@ -51,7 +51,7 @@ def subs(d):
         if big is not None: n = big; big = None
         r.append((t.decode('latin1'), d[o:o+n])); o += n
     assert o == len(d), 'sub-records run over'; return r
-WANT = {b'NPC_', b'HDPT', b'RACE', b'CLFM', b'TXST'}
+WANT = {b'NPC_', b'HDPT', b'RACE', b'CLFM', b'TXST', b'ARMO', b'OTFT'}
 def load(name, path, strict=False):
     d = open(path, 'rb').read(); p = Plug(); p.name = name.lower(); p.d = d; assert d[:4] == b'TES4'
     n, fl = struct.unpack_from('<II', d, 4); p.flags = fl; h = subs(d[24:24+n]); p.masters = [zstr(b).lower() for t, b in h if t == 'MAST']; p.head = h; p.recs = {}; o = 24 + n; p.count = 0; p.types = set()
@@ -117,7 +117,7 @@ def plain(p, t, b):
     for o in at:
         i = struct.unpack_from('<I', b, o)[0]
         if i in (0, 0xffffffff): continue
-        if p.name == OURS and i >> 24 >= len(p.masters): err('?', f'{t} points past the master list')
+        if p.name == OURS and i >> 24 >= len(p.masters) + (t == 'DOFT'): err('?', f'{t} points past the master list')
         ids.append((o, key(p, i))); c[o:o+4] = b'\0\0\0\0'
     if t in ('FULL', 'SHRT') and p.flags & 0x80 and len(b) == 4: c = strs(p).get(struct.unpack('<I', b)[0], b'?') + b'\0'
     return t, bytes(c), tuple(ids)
@@ -166,7 +166,8 @@ def nif(d):
         name = st[I(b, 0)]; ne = I(b, 4); q = 8 + 4*ne + 4; fl = struct.unpack_from('<I', b, q)[0]; q += 4 + 12 + 36 + 4 + 4
         assert t != 'NiTriShape', 'old shape'
         q += 16; skin, sh, al = struct.unpack_from('<iii', b, q); q += 12; desc, tris, nv, ds = struct.unpack_from('<QHHI', b, q); 
-        if sh < 0 and 'virtual' in name.lower(): shapes.append((name, -1, [], 1, bool(fl & 1), fl, None, 0.0)); continue
+        if sh < 0 and any(w in name.lower() for w in ('virtual', 'unbp', 'unpb')): # collision helpers of physics hair, without a shader in the hair mod's file too
+            shapes.append((name, -1, [], 1, bool(fl & 1), fl, None, 0.0)); continue
         assert sh >= 0 and bl[sh][0] == 'BSLightingShaderProperty', name; b2 = bl[sh][1]
         # type(4) name(4) extra(n) controller(4) flags1 flags2 uv offs(8) scale(8) texset
         kind = I(b2, 0); ne = I(b2, 8); q2 = 12 + 4*ne + 4 + 8 + 16; tx = I(b2, q2); tb = bl[tx][1]; assert bl[tx][0] == 'BSShaderTextureSet'; n = I(tb, 0); p = 4; tex = []
@@ -221,7 +222,7 @@ def dds_ok(d):
 # ---- go ----
 esp = mine.get(OURS); me = load(OURS, esp, True) if esp else None; label = lambda k: f'{k[0]}|{k[1]:06x}'
 if me:
-    if me.types - {b'NPC_'}: err('plugin', f'other groups {me.types}')
+    if me.types - {b'NPC_', b'OTFT'}: err('plugin', f'other groups {me.types}')
     if not me.flags & 0x200: err('plugin', 'not light')
     hd = dict(me.head)['HEDR']; n = struct.unpack_from('<I', hd, 4)[0]
     if n != me.count: err('plugin', f'header says {n} records, has {me.count}')
@@ -233,10 +234,23 @@ if me:
     if len(set(me.masters)) != len(me.masters): err('plugin', 'a master twice')
 FG, FT = 'meshes\\actors\\character\\facegendata\\facegeom\\', 'textures\\actors\\character\\facegendata\\facetint\\'
 keep = 'npc studio\\originals\\'; good = 0; names = {}
-used = set()
+used = set(); own = {}; given = collections.Counter()
+# outfits of our own: a light plugin's number, a name that says so, and only armor that exists
+for k in sorted(me.recs) if me else []:
+    if me.recs[k][0] != 'OTFT': continue
+    s = subs(body(me, k)); own[k] = v = [key(me, i[0]) for t, b in s if t == 'INAM' for i in struct.iter_unpack('<I', b)]
+    if k[0] != OURS or not 0x800 <= k[1] <= 0xfff: err(label(k), 'an outfit that is not ours, or a number a light plugin can not have')
+    if [t for t, _ in s] not in (['EDID', 'INAM'], ['EDID']) or not zstr(s[0][1]).startswith('NPCStudio_Outfit_'): err(label(k), 'an odd outfit')
+    for i in v:
+        used.add(i[0])
+        if i not in win and OFF: continue
+        if i not in win or win[i].recs[i][0] != 'ARMO': err(label(k), f'{i} is no armor')
+    if len(set(v)) != len(v): err(label(k), 'the same thing twice')
+if me and own and struct.unpack_from('<I', hd, 8)[0] <= max(k[1] for k in own): err('plugin', 'next number is taken')
 for k in sorted(me.recs) if me else []:
     who = label(k); n0 = len(bad)
     try:
+        if me.recs[k][0] == 'OTFT': continue
         if k[0] == OURS: err(who, 'a new record instead of a change'); continue
         base = win.get(k)
         if not base and OFF and k[0] not in order: notes['kept while the mod is off'] += 1; good += 1; continue
@@ -244,8 +258,14 @@ for k in sorted(me.recs) if me else []:
         A = [plain(base, t, b) for t, b in subs(body(base, k))]; B = [plain(me, t, b) for t, b in subs(body(me, k))]; names[who] = next((b[:-1].decode('cp1252', 'replace') for t, b, _ in B if t == 'FULL'), '');
         for t, _, ids in B:
             for _, i in ids: used.add(i[0])
-        used.add(k[0])
-        a, b = [x for x in A if x[0] not in LOOK], [x for x in B if x[0] not in LOOK]
+        used.add(k[0]); d = next((i[0][1] for t, _, i in B if t == 'DOFT' and i), None)
+        if d and d[0] == OURS:
+            given[d] += 1; notes['in clothes that were picked'] += 1
+            if d not in own: err(who, f'outfit {d} is not there')
+            if sum(t == 'DOFT' for t, _, _ in B) != 1: err(who, 'two outfits')
+            A = [x for x in A if x[0] != 'DOFT']; B0 = [x for x in B if x[0] != 'DOFT']
+        else: B0 = B
+        a, b = [x for x in A if x[0] not in LOOK], [x for x in B0 if x[0] not in LOOK]
         if base.flags & 0x80 and not strs(base): a, b = [x for x in a if x[0] not in ('FULL', 'SHRT')], [x for x in b if x[0] not in ('FULL', 'SHRT')]; notes['names not compared: their words are in an archive'] += 1
         if a != b: err(who, 'other fields changed: ' + ', '.join(sorted({x[0] for x in set(a) ^ set(b)}) or ['order']))
         fa, fb = base.recs[k][3] & ~0x40000, me.recs[k][3]
@@ -314,7 +334,7 @@ for k in sorted(me.recs) if me else []:
             if x: err(who, 'skin ' + x)
         if len(bad) == n0: good += 1
     except (AssertionError, struct.error, IndexError, KeyError) as e: err(who, f'{type(e).__name__} {e}')
-inside = {label(k) for k in me.recs} if me else set()
+inside = {label(k) for k, r in me.recs.items() if r[0] == 'NPC_'} if me else set()
 if me:
     for m in me.masters:
         if m not in used: notes[f'master {m} not used'] += 1
@@ -326,7 +346,7 @@ for f in mine:
     g = f[len(keep):] if f.startswith(keep) else f; o = owner(g)
     if o:
         if o not in inside: err(o, 'left over: ' + f)
-    elif f != OURS and not f.startswith(('npc studio\\chosen', 'npc studio\\last good')): err('folder', 'unknown file ' + f)
+    elif f != OURS and not f.startswith(('npc studio\\chosen', 'npc studio\\last good', 'npc studio\\tattoos.txt')): err('folder', 'unknown file ' + f)
 ch = []
 if 'npc studio\\chosen faces.txt' in mine:
     for l in lines(mine['npc studio\\chosen faces.txt']):

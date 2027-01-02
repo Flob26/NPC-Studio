@@ -8,10 +8,17 @@ use std::{collections::HashMap, sync::Arc};
 pub struct Camera { pub yaw: f32, pub pitch: f32, pub dist: f32, pub pan: [f32; 2] }
 impl Default for Camera { fn default() -> Self { Camera { yaw: 0.38, pitch: 0.02, dist: 60.0, pan: [0.0, 0.0] } } }
 impl Camera {
+    /// One that has all these points in the picture, and shows at least `least` up and down from the middle.
+    pub fn on(v: &[Vec3], yaw: f32, wide: f32, least: f32) -> Camera { Camera::at(v, yaw, 0.02, wide, least) }
+    pub fn at(v: &[Vec3], yaw: f32, pitch: f32, wide: f32, least: f32) -> Camera {
+        let mut c = Camera { yaw, pitch, ..Default::default() }; let (at, dir, right, up) = c.axes(); let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)); for p in v { let d = *p - at; let q = Vec3::new(d.dot(right), d.dot(up), d.dot(dir)); lo = lo.min(q); hi = hi.max(q); }
+        if v.is_empty() { return c; } let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0); c.pan = [mid.x, mid.y]; c.dist = (half.y.max(half.x / wide).max(least) * 1.06) / 13f32.to_radians().tan() + hi.z.max(0.0); c
+    }
+    /// The point in the middle of the head, and the directions toward the eye, to the right and up.
+    fn axes(&self) -> (Vec3, Vec3, Vec3, Vec3) { let dir = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.yaw.cos() * self.pitch.cos(), self.pitch.sin()); let right = Vec3::Z.cross(dir).normalize(); (Vec3::new(0.0, 2.0, 0.8), dir, right, dir.cross(right)) }
     /// From head space to the picture, and where the eye is. `wide`: width of the picture for a height of 1.
     pub fn matrix(&self, wide: f32) -> (Mat4, Vec3) {
-        let c = Vec3::new(0.0, 2.0, 0.8); let dir = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.yaw.cos() * self.pitch.cos(), self.pitch.sin());
-        let right = Vec3::Z.cross(dir).normalize(); let up = dir.cross(right);
+        let (c, dir, right, up) = self.axes();
         let at = c + right * self.pan[0] + up * self.pan[1]; let eye = at + dir * self.dist;
         (Mat4::perspective_rh_gl(26f32.to_radians(), wide, 1.0, (self.dist + 280.0).max(400.0)) * Mat4::look_at_rh(eye, at, Vec3::Z), eye)
     }
@@ -50,6 +57,7 @@ void main(){
   if(kind==0){ vec3 d=3.984375*(texture(t4,tc).rgb+vec3(0.00392157,0.0,0.00392157)); vec3 s=texture(t3,tc).rgb*c*2.0; s=s-s*c; c=(c*c+s)*d; }
   else if(kind==1){ c*=mix(vec3(1.0),tint,vc.g); }
   else if(kind==2){ vec3 s=tint*c*2.0; s=s-s*c; c=vec3(1.01171875,0.99609375,1.01171875)*(c*c+s); }
+  else if(kind==4) c*=vc.rgb;
   if(blend==1) a*=vc.a;
   vec3 V=normalize(eye-wp), N; float sm;
   vec4 nt=texture(t1,tc);
@@ -232,7 +240,7 @@ impl Renderer {
                 gl.active_texture(glow::TEXTURE0 + s as u32); gl.bind_texture(glow::TEXTURE_2D, Some(x.unwrap_or(match s { 0 => self.white, 1 => self.flat, 4 => self.quarter, 3 => self.half, _ => self.quarter })));
             }
             let msn = (mt.flags1 & 0x1000 != 0) as i32;
-            let kind = match q.kind { Kind::Face => 0, Kind::Hair => 1, Kind::Skin => 2, Kind::Plain => 3 };
+            let kind = match q.kind { Kind::Face => 0, Kind::Hair => 1, Kind::Skin => 2, Kind::Plain if q.slot == crate::outfit::CLOTH => 4, Kind::Plain => 3 };
             gl.uniform_1_i32(u(p, "kind").as_ref(), kind); gl.uniform_1_i32(u(p, "msn").as_ref(), msn); gl.uniform_3_f32_slice(u(p, "tint").as_ref(), &q.tint);
             gl.uniform_1_f32(u(p, "spec").as_ref(), mt.spec); gl.uniform_1_f32(u(p, "gloss").as_ref(), mt.gloss);
             let (fl, th) = q.shape.alpha.unwrap_or((0, 0)); let blend = fl & 1 != 0; let test = fl & 0x200 != 0;
