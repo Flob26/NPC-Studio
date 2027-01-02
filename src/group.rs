@@ -209,7 +209,7 @@ impl App {
     /// The person in the big preview: opened again when the look changed, else only their textures, which may have made room for others.
     fn group_leave(&mut self, gl: &glow::Context, changed: &HashSet<Key>) {
         let Some(k) = self.open.as_ref().map(|o| o.key) else { return }; if changed.contains(&k) { self.choose(k); return; }
-        let c = self.core.clone().unwrap(); let o = self.open.as_ref().unwrap(); let r = &self.r; let mut f = read_files(&c.game.vfs, &o.head, |f| r.has(f, false)); f.extend(read_files(&c.game.vfs, &o.orig, |f| r.has(f, false))); self.r.add_files(gl, &f, false); self.drawn_state = None;
+        let c = self.core.clone().unwrap(); let o = self.open.as_ref().unwrap(); let r = &self.r; let mut f = read_files(&c.game.vfs, &o.head, |f| r.has(f, false)); f.extend(read_files(&c.game.vfs, &o.orig, |f| r.has(f, false))); self.r.add_files(gl, &f, false); self.whole_stale(gl); self.drawn_state = None;
     }
     fn group_close(&mut self, gl: &glow::Context) { if let Some(mut g) = self.group.take() { self.group_free(gl, &mut g); } self.group_leave(gl, &HashSet::new()); }
     /// Everyone's new look becomes a waiting change, like an edit made by hand.

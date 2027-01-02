@@ -23,7 +23,7 @@ pub struct Head {
 #[derive(Clone, Debug)]
 pub struct Note { pub bad: bool, pub text: String }
 
-fn piece(shape: Shape, part: Option<HeadPart>, new: bool) -> Piece {
+pub(crate) fn piece(shape: Shape, part: Option<HeadPart>, new: bool) -> Piece {
     let m = shape.mat.clone().unwrap_or_default();
     let t = |i: usize| m.tex.get(i).filter(|t| !t.is_empty()).map(|t| rooted("textures", t)).unwrap_or_default();
     let kind = match m.kind { 4 => Kind::Face, 5 => Kind::Skin, 6 => Kind::Hair, _ => Kind::Plain };

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 #[path = "start.rs"] mod start;
 #[path = "welcome.rs"] mod welcome;
 #[path = "homes.rs"] mod homes;
+#[path = "whole.rs"] mod whole;
 pub use homes::hair_seen;
 pub use welcome::{moved, settled, welcome};
 use picks::hair_colors;
@@ -97,7 +98,7 @@ pub struct App {
     part_mod: Option<String>, /// what is on the head on screen, and the mods it comes from once they are known
     behind: Behind, /// people whose face a later plugin hides
     misfits: Vec<Key>,
-    loading: Option<Key>, cam: Camera, cam_to: Camera, light: Light, search: String, who: Who, /// show only some of the people
+    whole: whole::Whole, loading: Option<Key>, cam: Camera, cam_to: Camera, light: Light, search: String, who: Who, /// show only some of the people
     home: Option<Home>, list: Vec<usize>, dirty: bool, homes: Vec<(Home, usize)>, menu: homes::Menu,
     drawn_state: Option<(Camera, Light, i32, i32, bool)>, compare: bool, saving: Option<(usize, usize)>, message: Option<(bool, String)>, closing: bool, close_after: bool, ctx: Context, finish: Option<finish::Finish>, /// what the running save was given, and everyone saved since the start
     sent: HashMap<Key, Npc>, session: HashSet<Key>, shot: Option<(String, u32)>, start: std::time::Instant, /// next and previous person: direction, scroll the list to them, people without a face, and a mod filter this person has no parts for
@@ -194,7 +195,7 @@ fn tint(n: &mut Npc, m: &TintMask, db: &npcstudio::esp::Db) -> usize { if let So
 impl App {
     pub fn new(cc: &eframe::CreationContext, rx: mpsc::Receiver<Done>, tx: mpsc::Sender<Done>, queue: Arc<Queue>) -> Result<App, String> {
         style(&cc.egui_ctx); let gl = cc.gl.as_ref().ok_or("There is no OpenGL.")?; let r = Renderer::new(gl).inspect_err(|e| log(e))?; log(&format!("graphics: {}", r.about));
-        Ok(App { crowd: None, fav: Default::default(), copying: None, finer: Default::default(), r, rx, tx, queue, core: None, error: None, target: None, thumbs: HashMap::new(), ready: vec![], choices: vec![], open: None, picker: None, gen: 0, palette: None, tab: Tab::Look, part_mod: arg("--mod"), behind: Default::default(), misfits: vec![], loading: None, cam: Camera::default(), cam_to: Camera::default(), light: Light::Studio, search: arg("--search").unwrap_or_default(), who: Who::People, home: None, list: vec![], dirty: true, homes: vec![], menu: Default::default(), drawn_state: None, compare: false, saving: None, message: None, closing: false, close_after: false, ctx: cc.egui_ctx.clone(), finish: None, sent: HashMap::new(), session: HashSet::new(), shot: arg("--shot").map(|s| (s, 0)), start: std::time::Instant::now(), letters: Default::default(), zoom: 1.0, stumbles: 0, placed: false, front: if greets() { welcome::Front::Looking } else { welcome::Front::Gone }, welcome: None, outside: None, looking: false, looked: None, needs: None, walk: 0, follow: false, scrolled: 0.0, faceless: HashSet::new(), held_mod: None, notices: vec![], hushed: vec![], fixed: HashSet::new(), edited: HashSet::new(), reset: None, choose: None, faced: Default::default(), group: None, shelf: None, sliders: None })
+        Ok(App { crowd: None, fav: Default::default(), copying: None, finer: Default::default(), r, rx, tx, queue, core: None, error: None, target: None, thumbs: HashMap::new(), ready: vec![], choices: vec![], open: None, picker: None, gen: 0, palette: None, tab: Tab::Look, part_mod: arg("--mod"), behind: Default::default(), misfits: vec![], whole: whole::Whole::new(arg("--whole")), loading: None, cam: Camera::default(), cam_to: Camera::default(), light: Light::Studio, search: arg("--search").unwrap_or_default(), who: Who::People, home: None, list: vec![], dirty: true, homes: vec![], menu: Default::default(), drawn_state: None, compare: false, saving: None, message: None, closing: false, close_after: false, ctx: cc.egui_ctx.clone(), finish: None, sent: HashMap::new(), session: HashSet::new(), shot: arg("--shot").map(|s| (s, 0)), start: std::time::Instant::now(), letters: Default::default(), zoom: 1.0, stumbles: 0, placed: false, front: if greets() { welcome::Front::Looking } else { welcome::Front::Gone }, welcome: None, outside: None, looking: false, looked: None, needs: None, walk: 0, follow: false, scrolled: 0.0, faceless: HashSet::new(), held_mod: None, notices: vec![], hushed: vec![], fixed: HashSet::new(), edited: HashSet::new(), reset: None, choose: None, faced: Default::default(), group: None, shelf: None, sliders: None })
     }
     /// The window is made for at least ROOM. On a smaller or strongly magnified screen everything gets a little smaller instead of being cut off.
     fn fit(&mut self, ctx: &Context) {
@@ -238,7 +239,7 @@ impl App {
             Done::Choice(g, i, r) => if let Some(p) = self.picker.as_mut().filter(|p| p.gen == g) { match r { Some((h, f, y)) => self.choices.push((g, i, h, f, y)), None => p.thumbs[i] = Thumb::None } },
             Done::Open(k, None) => if self.loading == Some(k) { self.no_face(k); },
             Done::Open(k, Some((orig, h, f))) => { if self.loading != Some(k) { continue; } self.loading = None; let first = self.open.is_none(); let held = self.hold(); self.close_picker(gl); self.hush(notices::Kind::Info); self.palette = None; self.r.add_files(gl, &f, false); self.r.trim(gl, false, 120);
-                let c = self.core.clone().unwrap(); let (mut orig, mut h) = (orig, h); notices::test_person(&c, k, &mut orig, &mut h); let person = c.people.iter().find(|p| p.key == k).cloned().unwrap(); let (drawn, orig_drawn) = (self.r.upload(gl, &h), self.r.upload(gl, &orig)); if let Some(o) = self.open.take() { self.r.free(gl, o.drawn); self.r.free(gl, o.orig_drawn); }
+                let c = self.core.clone().unwrap(); let (mut orig, mut h) = (orig, h); notices::test_person(&c, k, &mut orig, &mut h); let person = c.people.iter().find(|p| p.key == k).cloned().unwrap(); let (drawn, orig_drawn) = (self.r.upload(gl, &h), self.r.upload(gl, &orig)); if let Some(o) = self.open.take() { self.r.free(gl, o.drawn); self.r.free(gl, o.orig_drawn); } self.whole_left(gl);
                 let mut max = [0; 4]; if let Some(t) = h.pieces.iter().find_map(|p| p.part.as_ref().filter(|q| q.kind == 1)).and_then(|q| c.cache.tri(&c.game.vfs, &q.tris[2])) { for m in t.morphs.keys() { for i in [0, 2, 3] { if let Some(n) = m.strip_prefix(&PRESETS[i].to_ascii_lowercase()).and_then(|n| n.parse::<u32>().ok()) { max[i] = max[i].max(n); } } } }
                 let mut colors: Vec<(Key, [f32; 3])> = h.race.sex[h.npc.female as usize].hair_colors.iter().filter_map(|k| color(&c.game.db, *k).map(|c| (*k, c))).collect(); colors.sort_by(|a, b| a.1.iter().sum::<f32>().total_cmp(&b.1.iter().sum()).then(a.0.cmp(&b.0))); colors.dedup_by_key(|c| c.0);
                 let mut now = h.npc.clone(); now.sliders.resize(19, 0.0); self.open = Some(Open { key: k, person, now, orig, orig_drawn, head: *h, drawn, undo: self.faced.past.take().filter(|p| p.0 == k).map(|p| p.1).unwrap_or_default(), redo: vec![], before: None, max, colors }); self.drawn_state = None; if let Some(h) = held { self.reopen(gl, h); }
@@ -355,7 +356,7 @@ impl App {
         let c = self.core.clone().unwrap(); let Some(o) = &mut self.open else { return }; let mut h = scene::dress(&c.game, &c.cache, &o.orig, &o.now, Some(&o.head)); if o.before.is_none() { scene::sharpen(&c.game, &c.cache, &o.orig, &mut h); } // not while a slider is being dragged
         let same = h.pieces.len() == o.head.pieces.len() && h.npc.parts == o.head.npc.parts && h.npc.tints == o.head.npc.tints && h.skin.as_ref().map(|s| s.0) == o.head.skin.as_ref().map(|s| s.0); o.head = h;
         if same { self.r.update(gl, &o.head, &o.drawn); } else { let r = &self.r; let f = read_files(&c.game.vfs, &o.head, |f| r.has(f, false)); self.r.add_files(gl, &f, false); let d = self.r.upload(gl, &o.head); self.r.free(gl, std::mem::replace(&mut o.drawn, d)); }
-        self.drawn_state = None;
+        self.whole_face(gl, same); self.drawn_state = None;
     }
     fn details(&mut self, ui: &mut Ui, gl: &glow::Context, frame: &mut eframe::Frame) {
         let c = self.core.clone().unwrap(); if self.open.is_none() { return; }
@@ -387,26 +388,28 @@ impl App {
     fn preview(&mut self, ui: &mut Ui, frame: &mut eframe::Frame, gl: &glow::Context) {
         self.tend_favorites(ui.ctx()); let rect = ui.available_rect_before_wrap(); let ppp = ui.ctx().pixels_per_point(); let (w, h) = (((rect.width() * ppp) as i32).max(16), ((rect.height() * ppp) as i32).max(16));
         let r = ui.interact(rect, Id::unique("view"), Sense::click_and_drag());
-        self.steer(ui, &r, true); if r.double_clicked() { self.cam_to = Camera::default(); } self.glide(ui.ctx());
-        if self.target.as_ref().is_none_or(|t| t.0.w != w || t.0.h != h) { if let Some((t, _)) = self.target.take() { self.r.free_target(gl, &t, true); } let t = self.r.target(gl, w, h); let id = frame.register_native_glow_texture(t.tex); self.target = Some((t, id)); self.drawn_state = None; }
-        if let (Some(o), Some((t, id))) = (&self.open, &self.target) {
-            let st = (self.cam, self.light, w, h, self.compare); if self.drawn_state != Some(st) { let (h, d) = if self.compare { (&*o.orig, &o.orig_drawn) } else { (&o.head, &o.drawn) }; self.r.draw(gl, h, d, t, self.cam, self.light, false); self.drawn_state = Some(st); }
-            ui.painter().image(*id, rect, Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0)), Color32::WHITE);
-            if self.compare { ui.painter().text(rect.center_top() + vec2(0.0, if rect.width() < 460.0 { 66.0 } else { 24.0 }), Align2::CENTER_CENTER, "Before your changes", bold(14.0), TEXT); }
-            if ui.ctx().animate_bool_with_time(Id::unique("slow"), self.loading.is_some(), 0.25) >= 1.0 { ui.painter().text(rect.center_top() + vec2(0.0, if rect.width() < 460.0 { 66.0 } else { 24.0 }), Align2::CENTER_CENTER, "Opening…", bold(14.0), TEXT); }
+        self.steer(ui, &r, true); if r.double_clicked() { let a = self.aim(); *a.1 = a.2; } self.glide(ui.ctx()); let view = self.whole_view(gl, w as f32 / h as f32); let mut stay = view == whole::View::Waiting && self.drawn_state.is_some();
+        if self.target.as_ref().is_none_or(|t| t.0.w != w || t.0.h != h) { if let Some((t, _)) = self.target.take() { self.r.free_target(gl, &t, true); } let t = self.r.target(gl, w, h); let id = frame.register_native_glow_texture(t.tex); self.target = Some((t, id)); self.drawn_state = None; stay = false; }
+        // while a body is read, the last picture stays if it is of this person
+        let low = if rect.width() < 860.0 { 96.0 } else { 24.0 }; if let Some((t, id)) = self.open.is_some().then(|| self.target.take()).flatten() { // with nobody open it has to stay: a lost one is never freed, and each frame would make another
+            let st = (*self.aim().0, self.light, w, h, self.compare); if !stay && self.drawn_state != Some(st) { self.whole_draw(gl, &t); self.drawn_state = Some(st); }
+            ui.painter().image(id, rect, Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0)), Color32::WHITE);
+            if self.compare { ui.painter().text(rect.center_top() + vec2(0.0, low), Align2::CENTER_CENTER, "Before your changes", bold(14.0), TEXT); }
+            if ui.ctx().animate_bool_with_time(Id::unique("slow"), self.loading.is_some() || stay, 0.25) >= 1.0 { ui.painter().text(rect.center_top() + vec2(0.0, low), Align2::CENTER_CENTER, "Opening…", bold(14.0), TEXT); }
+            self.target = Some((t, id));
         } else { ui.painter().rect_filled(rect, 0.0, BG); let (a, b) = if self.loading.is_some() { ("Opening…", "") } else { ("Pick someone from the left", "Drag to turn the head, scroll to zoom") }; ui.painter().text(rect.center(), Align2::CENTER_CENTER, a, display(20.0), TEXT); ui.painter().text(rect.center() + vec2(0.0, 28.0), Align2::CENTER_CENTER, b, FontId::proportional(14.0), MUTED);
         }
-        if let Some(o) = &self.open { let changed = !same_look(&o.now, &o.orig.npc); self.view_bars(ui, rect, changed); }
+        if let Some(o) = &self.open { let changed = !same_look(&o.now, &o.orig.npc); self.view_bars(ui, rect, changed); if !stay && self.choose.is_none() { self.whole_names(ui, rect); } }
     }
     /// Turn, move and zoom the camera with the mouse.
     fn steer(&mut self, ui: &Ui, r: &Response, zoom: bool) {
-        if r.dragged_by(PointerButton::Primary) { let d = r.drag_delta(); self.cam_to.yaw -= d.x * 0.008; self.cam_to.pitch = (self.cam_to.pitch + d.y * 0.006).clamp(-1.2, 1.2); }
-        if r.dragged_by(PointerButton::Secondary) || r.dragged_by(PointerButton::Middle) { let d = r.drag_delta(); let k = self.cam.dist * 0.00062; self.cam_to.pan[0] += d.x * k; self.cam_to.pan[1] += d.y * k; }
-        if zoom && r.hovered() { let s = ui.input(|i| i.smooth_scroll_delta().y); if s != 0.0 { self.cam_to.dist = (self.cam_to.dist * (1.0 - s * 0.0015)).clamp(18.0, 120.0); } }
+        if r.dragged_by(PointerButton::Primary) { let d = r.drag_delta(); let to = self.aim().1; to.yaw -= d.x * 0.008; to.pitch = (to.pitch + d.y * 0.006).clamp(-1.2, 1.2); }
+        if r.dragged_by(PointerButton::Secondary) || r.dragged_by(PointerButton::Middle) { let d = r.drag_delta(); let (cam, to, ..) = self.aim(); let k = cam.dist * 0.00062; to.pan[0] += d.x * k; to.pan[1] += d.y * k; }
+        if zoom && r.hovered() { let s = ui.input(|i| i.smooth_scroll_delta().y); if s != 0.0 { let (_, to, _, far) = self.aim(); to.dist = (to.dist * (1.0 - s * 0.0015)).clamp(18.0, far); } }
     }
     /// The camera follows smoothly.
     fn glide(&mut self, ctx: &Context) {
-        let m = |a: f32, b: f32| if (a - b).abs() < 1e-3 { b } else { a + (b - a) * 0.3 }; let t = self.cam_to; self.cam = Camera { yaw: m(self.cam.yaw, t.yaw), pitch: m(self.cam.pitch, t.pitch), dist: m(self.cam.dist, t.dist), pan: [m(self.cam.pan[0], t.pan[0]), m(self.cam.pan[1], t.pan[1])] }; if self.cam != t { ctx.request_repaint(); }
+        let m = |a: f32, b: f32| if (a - b).abs() < 1e-3 { b } else { a + (b - a) * 0.3 }; let (cam, to, ..) = self.aim(); let t = *to; *cam = Camera { yaw: m(cam.yaw, t.yaw), pitch: m(cam.pitch, t.pitch), dist: m(cam.dist, t.dist), pan: [m(cam.pan[0], t.pan[0]), m(cam.pan[1], t.pan[1])] }; if *cam != t { ctx.request_repaint(); }
     }
     /// Light and angle, floating over the picture.
     fn view_bars(&mut self, ui: &mut Ui, rect: Rect, changed: bool) {
@@ -414,7 +417,8 @@ impl App {
             let tight = rect.width() < 340.0; let side = if tight { 6.0 } else { 14.0 }; let room = rect.width() - 2.0 * side - 8.0; if room < 90.0 { self.compare = false; return; } // a narrow view: closer together, then on two lines, so they never cover the panels
             let low = bar("viewbar", Align2::LEFT_BOTTOM, rect.left_bottom() + vec2(side, -14.0)).show(ui.ctx(), |ui| { ui.set_max_width(room + 8.0); fr().show(ui, |ui| ui.horizontal_wrapped(|ui| { ui.spacing_mut().item_spacing = vec2(2.0, 2.0); if tight { ui.spacing_mut().button_padding.x = 8.0; } for (l, n) in [(Light::Studio, "Studio"), (Light::Daylight, "Daylight"), (Light::Hearth, "Firelight"), (Light::Night, "Moonlight")] { if chip(ui, self.light == l, n) { self.light = l; } } })); }).response.rect.height();
             let (p, at) = if rect.width() < 580.0 { (Align2::LEFT_BOTTOM, rect.left_bottom() + vec2(side, -20.0 - low)) } else { (Align2::RIGHT_BOTTOM, rect.right_bottom() + vec2(-14.0, -14.0)) };
-            bar("viewbar2", p, at).show(ui.ctx(), |ui| { fr().show(ui, |ui| ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 2.0; for (y, n) in [(0.0, "Front"), (0.62, "Angled"), (1.5708, "Side")] { if chip(ui, (self.cam_to.yaw - y).abs() < 0.02, n) { self.cam_to = Camera { yaw: y, ..Default::default() }; } } })); });
+            let free = bar("viewbar2", p, at).show(ui.ctx(), |ui| { fr().show(ui, |ui| ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 2.0; let (_, to, rest, _) = self.aim(); for (y, n) in [(0.0, "Front"), (0.62, "Angled"), (1.5708, "Side")] { if chip(ui, (to.yaw - y).abs() < 0.02, n) { *to = Camera { yaw: y, ..rest }; } } })); }).response.rect.top().min(rect.bottom() - 14.0 - low);
+            let top = bar("viewbar4", Align2::LEFT_TOP, rect.left_top() + vec2(side, 14.0)).show(ui.ctx(), |ui| { ui.set_max_width((room - if changed { 130.0 } else { 0.0 }).min(rect.width() / 2.0 - 60.0).clamp(150.0, 380.0)); fr().show(ui, |ui| self.whole_bar(ui)); }).response.rect.bottom(); self.whole.room = [top + 10.0, free - 10.0];
             let mut cmp = false; if changed { bar("viewbar3", Align2::RIGHT_TOP, rect.right_top() + vec2(-14.0, 14.0)).show(ui.ctx(), |ui| { fr().show(ui, |ui| { let r = ui.add(Button::new("Hold to compare").fill(Color32::TRANSPARENT).sense(Sense::click_and_drag())); cmp = r.is_pointer_button_down_on(); }); }); } self.compare = cmp;
         }
     }
@@ -522,6 +526,6 @@ impl App {
         }
         let ctx = ui.ctx().clone(); if !self.closing { self.reset_asks(&ctx); self.crowd_asks(&ctx); } self.closing(&ctx); if notices::faked("stumble") && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key_::F9)) || notices::faked("fall") && self.core.is_some() { panic!("only a test"); }
         // test hook: wait until everything visible is drawn, then leave the window up for a screenshot
-        let resetting = self.resetting() || self.converting(); let greeting = self.greeting(); if let Some((p, n)) = &mut self.shot { let w = |t: &Thumb| matches!(t, Thumb::Waiting); let busy = self.core.is_none() && !greeting || resetting || self.loading.is_some() || self.saving.is_some() || self.finish.as_ref().is_some_and(|f| f.busy()) || self.choose.as_ref().is_some_and(|c| c.busy()) || self.group.as_ref().is_some_and(|g| g.busy()) || self.shelf.as_ref().is_some_and(|s| s.busy()) || self.copying.as_ref().is_some_and(|s| s.busy()) || !self.ready.is_empty() || !self.choices.is_empty() || (self.picker.is_none() && self.shelf.is_none() && self.thumbs.values().any(w)) || self.picker.as_ref().is_some_and(|p| p.thumbs.iter().zip(&p.asked).any(|(t, a)| *a && w(t))); *n = if busy { 0 } else { *n + 1 }; if *n == 12 { let _ = std::fs::write(&*p, "ready"); } ui.ctx().request_repaint(); }
+        let resetting = self.resetting() || self.converting(); let greeting = self.greeting(); if let Some((p, n)) = &mut self.shot { let w = |t: &Thumb| matches!(t, Thumb::Waiting); let busy = self.core.is_none() && !greeting || resetting || self.loading.is_some() || self.whole.busy() || self.saving.is_some() || self.finish.as_ref().is_some_and(|f| f.busy()) || self.choose.as_ref().is_some_and(|c| c.busy()) || self.group.as_ref().is_some_and(|g| g.busy()) || self.shelf.as_ref().is_some_and(|s| s.busy()) || self.copying.as_ref().is_some_and(|s| s.busy()) || !self.ready.is_empty() || !self.choices.is_empty() || (self.picker.is_none() && self.shelf.is_none() && self.thumbs.values().any(w)) || self.picker.as_ref().is_some_and(|p| p.thumbs.iter().zip(&p.asked).any(|(t, a)| *a && w(t))); *n = if busy { 0 } else { *n + 1 }; if *n == 12 { let _ = std::fs::write(&*p, "ready"); } ui.ctx().request_repaint(); }
     }
 }

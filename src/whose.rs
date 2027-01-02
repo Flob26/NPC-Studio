@@ -1,5 +1,5 @@
 //! Which mod each part of a head comes from, only to show it. Vortex has a list of whose file is in the game; with MO2 the folders of the switched-on mods are looked through, first the one that wins.
-use crate::{esp::Key, face::Cache, save::{self, Store}, scene::{Head, Kind, Piece}, setup::Game, vortex::{plain_name, Deployed}};
+use crate::{outfit::{By, Source, Thing}, esp::Key, face::Cache, save::{self, Store}, scene::{Head, Kind, Piece}, setup::Game, vortex::{plain_name, Deployed}};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
 
 const GAME: &str = "Skyrim";
@@ -39,7 +39,15 @@ impl Whose {
     /// An archive is loaded by the plugin with its name. When nobody knows the mod, it is the game's own or that name has to do.
     fn archive(&self, g: &Game, f: &str) -> Option<String> { let n = f.to_ascii_lowercase(); let n = n.strip_suffix(".bsa")?; let n = n.strip_suffix(" - textures").unwrap_or(n); let p = g.db.plugins.iter().find(|p| p.name.rsplit_once('.').is_some_and(|x| x.0.eq_ignore_ascii_case(n))); self.file(g, f).or_else(|| if n.starts_with("skyrim - ") || p.is_some_and(|p| g.official(&p.name)) { Some(GAME.into()) } else { Some(p?.name.rsplit_once('.')?.0.into()) }) }
     /// The mod that adds this part.
-    fn adds(&self, g: &Game, k: Key) -> Option<String> { let p = &g.db.plugins.get(k.plugin as usize)?.name; if g.official(p) { Some(GAME.into()) } else { self.file(g, p) } }
+    fn adds(&self, g: &Game, k: Key) -> Option<String> { self.plugin(g, k.plugin) }
+    fn plugin(&self, g: &Game, i: u16) -> Option<String> { let p = &g.db.plugins.get(i as usize)?.name; if g.official(p) { Some(GAME.into()) } else { self.file(g, p) } }
+    /// The mod of the shape of something that is worn, and that of its textures when it is another.
+    pub fn thing(&self, g: &Game, t: &Thing) -> (Option<String>, Option<String>) { let of = self.file(g, &t.mesh); let tex = self.file(g, &t.texture).filter(|t| of.as_ref() != Some(t)); (of, tex) }
+    /// Who gives someone their outfit, in words.
+    pub fn giver(&self, g: &Game, by: &By) -> Option<String> {
+        let from = match &by.from { Source::Plugin(p) => self.plugin(g, *p), Source::SkyPatcher(f) => Some(self.file(g, f).map_or("SkyPatcher".into(), |m| if m.to_ascii_lowercase().contains("skypatcher") { m } else { format!("{m} (SkyPatcher)") })) };
+        match (from, by.changed.and_then(|p| self.plugin(g, p))) { (Some(a), Some(b)) if a != b => Some(format!("Outfit set by {a}, changed by {b}.")), (Some(a), _) => Some(format!("Outfit set by {a}.")), (None, b) => Some(format!("Outfit changed by {}.", b?)) }
+    }
     /// Hair is the only thing whose shape people look for. An exported face has its own copy of that shape: the mod that has the hair now counts only when it is the same one, else the mod that adds it.
     pub fn find(&self, g: &Game, c: &Cache, asks: &[Ask]) -> Vec<Origin> {
         asks.iter().filter_map(|a| { let t = self.file(g, &a.texture); if a.slot != HAIR { return Some(Origin { slot: a.slot, of: Some(t?), textures: None }); }
@@ -67,6 +75,10 @@ mod tests {
         assert_eq!(w.find(&g, &Cache::default(), &[paint(7, "textures\\skin.dds"), paint(14, "textures\\game.dds"), paint(7, "textures\\nothing.dds")]), [from(PAINT + 7, "Soft Skin", None), from(PAINT + 14, "Skyrim", None)]);
         // an archive counts for the mod that has it, and a loose file wins
         std::fs::remove_file(d.join("Data/textures/cool.dds")).unwrap(); let w = Whose { list: w.list.clone(), ..Default::default() }; assert_eq!(w.file(&open(&d, vec![d.join("Data")]), "textures\\cool.dds").as_deref(), Some("Cool Hair"));
+        // things that are worn, and who gives them
+        let thing = |m: &str, t: &str| w.thing(&g, &Thing { name: String::new(), mesh: m.into(), texture: t.into() }); let s = |t: &str| Some(t.to_string()); assert_eq!(thing("textures\\cool.dds", "textures\\skin.dds"), (s("Cool Hair"), s("Soft Skin"))); assert_eq!(thing("textures\\skin.dds", "textures\\skin.dds"), (s("Soft Skin"), None)); assert_eq!(thing("textures\\hand.dds", "textures\\game.dds"), (None, s("Skyrim")));
+        let by = |from: Source, changed: Option<&str>| w.giver(&g, &By { from, changed: changed.map(|p| g.db.plugin_index(p).unwrap()) }); let p = |n: &str| Source::Plugin(g.db.plugin_index(n).unwrap());
+        for (from, changed, t) in [(p("Skyrim.esm"), None, "Outfit set by Skyrim."), (p("Skyrim.esm"), Some("Cool.esp"), "Outfit set by Skyrim, changed by Cool Hair."), (p("Cool.esp"), Some("Cool.esp"), "Outfit set by Cool Hair."), (p("Loner.esp"), Some("Cool.esp"), "Outfit changed by Cool Hair."), (Source::SkyPatcher("textures\\skin.dds".into()), None, "Outfit set by Soft Skin (SkyPatcher)."), (Source::SkyPatcher("none.ini".into()), None, "Outfit set by SkyPatcher.")] { assert_eq!(by(from, changed).as_deref(), Some(t)); } assert_eq!(by(p("Loner.esp"), None), None);
         // hair without a mesh of the same shape is from the mod that adds it
         let c = Cache::default(); let v = [ask(1, "Skyrim.esm", &g, "textures\\skin.dds"), ask(HAIR, "Cool.esp", &g, "textures\\skin.dds"), ask(6, "Cool.esp", &g, "textures\\game.dds"), ask(2, "Skyrim.esm", &g, "textures\\nothing.dds")]; assert_eq!(w.find(&g, &c, &v), [from(1, "Soft Skin", None), from(HAIR, "Cool Hair", Some("Soft Skin")), from(6, "Skyrim", None)]);
         assert_eq!(w.find(&g, &c, &[ask(HAIR, "Skyrim.esm", &g, "textures\\game.dds")]), [from(HAIR, "Skyrim", None)]); assert_eq!(w.find(&g, &c, &[ask(HAIR, "Loner.esp", &g, "textures\\skin.dds")]), [from(HAIR, "", Some("Soft Skin"))]);

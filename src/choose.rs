@@ -69,7 +69,7 @@ impl App {
         let n = match c.store.pick(p.key).filter(|p| p.is_face()) { Some(p) if preset::name_of(high::plain(&p.from)).is_some() => Some("A RaceMenu preset".into()), Some(p) if copy::name_of(high::plain(&p.from)).is_some() => Some("Another person".into()), Some(p) => Some(in_words(g, &p.from, g.official(&p.plugin) && g.official(&format!("{}.esl", p.from)))), None if can => c.faces.get(&p.key).and_then(|v| v.first()).cloned(), None => p.face.as_deref().map(plain) }; (n, can)
     }
     pub(super) fn open_choose(&mut self, gl: &glow::Context) { if self.saving.is_some() { return; } self.close_picker(gl); self.close_shelf(gl); self.close_copying(); self.palette = None; self.choose = Some(Choose::default()); }
-    fn close_choose(&mut self, gl: &glow::Context) { self.ctx.request_repaint(); if let Some(c) = self.choose.take() { for f in c.faces { self.drop_face(gl, f); } } self.drawn_state = None; }
+    fn close_choose(&mut self, gl: &glow::Context) { self.ctx.request_repaint(); if let Some(c) = self.choose.take() { for f in c.faces { self.drop_face(gl, f); } } self.whole_stale(gl); self.drawn_state = None; }
     fn drop_face(&self, gl: &glow::Context, f: Face) { self.r.free(gl, f.drawn); if let Some((t, _)) = f.target { self.r.free_target(gl, &t, true); } }
     /// Read a person's faces in the background; for `ahead` they wait until it is that person's turn.
     fn read_faces(&mut self, k: Key) {

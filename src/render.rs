@@ -7,6 +7,15 @@ use std::{collections::HashMap, sync::Arc};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Camera { pub yaw: f32, pub pitch: f32, pub dist: f32, pub pan: [f32; 2] }
 impl Default for Camera { fn default() -> Self { Camera { yaw: 0.38, pitch: 0.02, dist: 60.0, pan: [0.0, 0.0] } } }
+impl Camera {
+    /// From head space to the picture, and where the eye is. `wide`: width of the picture for a height of 1.
+    pub fn matrix(&self, wide: f32) -> (Mat4, Vec3) {
+        let c = Vec3::new(0.0, 2.0, 0.8); let dir = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.yaw.cos() * self.pitch.cos(), self.pitch.sin());
+        let right = Vec3::Z.cross(dir).normalize(); let up = dir.cross(right);
+        let at = c + right * self.pan[0] + up * self.pan[1]; let eye = at + dir * self.dist;
+        (Mat4::perspective_rh_gl(26f32.to_radians(), wide, 1.0, (self.dist + 280.0).max(400.0)) * Mat4::look_at_rh(eye, at, Vec3::Z), eye)
+    }
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Light { Studio, Daylight, Hearth, Night }
 type Raw = Option<Arc<Vec<u8>>>;
@@ -51,7 +60,7 @@ void main(){
   vec3 al=lin(c); bool skin=kind==0||kind==2;
   vec3 L=normalize(key); float k=dot(N,L);
   vec3 kd = skin ? vec3(clamp((k+0.32)/1.32,0.0,1.0),clamp((k+0.14)/1.14,0.0,1.0),clamp((k+0.08)/1.08,0.0,1.0)) : vec3(clamp((k+0.15)/1.15,0.0,1.0));
-  float under = skin ? mix(0.62,1.0,smoothstep(-11.5,-6.5,wp.z)) : 1.0;
+  float under = skin && fade>0.5 ? mix(0.62,1.0,smoothstep(-11.5,-6.5,wp.z)) : 1.0;
   vec3 col=al*(keyc*kd*under + fillc*max(dot(N,normalize(fill)),0.0) + mix(ground,sky,N.z*0.5+0.5));
   vec3 H=normalize(L+V); float g = kind==1 ? 28.0 : clamp(gloss,8.0,300.0);
   float nh=max(dot(N,H),0.0); float fr=pow(1.0-max(dot(N,V),0.0),4.0);
@@ -120,7 +129,8 @@ fn small(raw: &[u8]) -> Option<Vec<u8>> {
     Some(o)
 }
 
-pub struct Drawn { meshes: Vec<Mesh>, skin: Option<glow::Texture> }
+pub struct Drawn { meshes: Vec<Mesh>, skin: Option<glow::Texture>, /// there is a body under the head, so the neck does not fade away
+    pub whole: bool }
 impl Renderer {
     pub fn new(gl: &glow::Context) -> Result<Self, String> { unsafe {
         let v = gl.version(); let name = gl.get_parameter_string(glow::RENDERER); let about = format!("OpenGL {}.{}{}, {name}", v.major, v.minor, if v.is_embedded { " ES" } else { "" }); let low = name.to_lowercase();
@@ -148,8 +158,10 @@ impl Renderer {
         for i in 0..s.pos.len() { v.extend(pt(s.pos[i])); v.extend(dr(s.nrm.get(i).copied().unwrap_or([0.0, 1.0, 0.0]))); let t = s.tan.get(i).copied().unwrap_or([0.0; 4]); v.extend(dr([t[0], t[1], t[2]])); v.push(t[3]); v.extend(s.uv.get(i).copied().unwrap_or([0.0; 2])); v.extend(s.col.get(i).copied().unwrap_or([255; 4]).map(|c| c as f32 / 255.0)); }
         v
     }
-    pub fn upload(&self, gl: &glow::Context, h: &Head) -> Drawn { unsafe {
-        let meshes = h.pieces.iter().map(|p| {
+    pub fn upload(&self, gl: &glow::Context, h: &Head) -> Drawn { self.some(gl, h, h.pieces.len()) }
+    /// Only the first `n` pieces.
+    fn some(&self, gl: &glow::Context, h: &Head, n: usize) -> Drawn { unsafe {
+        let meshes = h.pieces.iter().take(n).map(|p| {
             let vao = gl.create_vertex_array().unwrap(); gl.bind_vertex_array(Some(vao));
             let vbo = gl.create_buffer().unwrap(); gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo)); gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(&Self::verts(p)), glow::DYNAMIC_DRAW);
             let ibo = gl.create_buffer().unwrap(); gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
@@ -160,9 +172,13 @@ impl Renderer {
         }).collect();
         let skin = h.skin.as_ref().map(|(w, px)| { let t = gl.create_texture().unwrap(); gl.bind_texture(glow::TEXTURE_2D, Some(t)); gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, *w as i32, *w as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(px))); gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32); t });
         gl.bind_buffer(glow::ARRAY_BUFFER, None); gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
-        Drawn { meshes, skin }
+        Drawn { meshes, skin, whole: false }
     } }
-    pub fn update(&self, gl: &glow::Context, h: &Head, d: &Drawn) { unsafe { for (p, m) in h.pieces.iter().zip(&d.meshes) { gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo)); gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, bytemuck::cast_slice(&Self::verts(p))); } gl.bind_buffer(glow::ARRAY_BUFFER, None); } }
+    pub fn update(&self, gl: &glow::Context, h: &Head, d: &Drawn) { self.update_some(gl, h, d, h.pieces.len()); }
+    /// Only the first `n` pieces.
+    pub fn update_some(&self, gl: &glow::Context, h: &Head, d: &Drawn, n: usize) { unsafe { for (p, m) in h.pieces.iter().zip(&d.meshes).take(n) { gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo)); gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, bytemuck::cast_slice(&Self::verts(p))); } gl.bind_buffer(glow::ARRAY_BUFFER, None); } }
+    /// The first `old` pieces, the head, are the first `new` of `h` now. What comes after them stays on the graphics card.
+    pub fn swap(&self, gl: &glow::Context, h: &Head, d: &mut Drawn, old: usize, new: usize) { let mut n = self.some(gl, h, new); n.whole = d.whole; let rest = d.meshes.split_off(old); n.meshes.extend(rest); self.free(gl, std::mem::replace(d, n)); }
     pub fn free(&self, gl: &glow::Context, d: Drawn) { unsafe { for m in d.meshes { gl.delete_vertex_array(m.vao); gl.delete_buffer(m.vbo); gl.delete_buffer(m.ibo); } if let Some(t) = d.skin { gl.delete_texture(t); } } }
     pub fn target(&self, gl: &glow::Context, w: i32, h: i32) -> Target { unsafe {
         let fbo = gl.create_framebuffer().unwrap(); gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
@@ -196,15 +212,12 @@ impl Renderer {
         gl.uniform_3_f32_slice(u(self.bg, "c0").as_ref(), &l[8]); gl.uniform_3_f32_slice(u(self.bg, "c1").as_ref(), &l[9]); gl.draw_arrays(glow::TRIANGLES, 0, 3);
         gl.enable(glow::DEPTH_TEST); gl.depth_func(glow::LEQUAL);
         let p = self.prog; gl.use_program(Some(p));
-        let c = Vec3::new(0.0, 2.0, 0.8); let dir = Vec3::new(cam.yaw.sin() * cam.pitch.cos(), cam.yaw.cos() * cam.pitch.cos(), cam.pitch.sin());
-        let right = Vec3::Z.cross(dir).normalize(); let up = dir.cross(right);
-        let at = c + right * cam.pan[0] + up * cam.pan[1]; let eye = at + dir * cam.dist;
-        let mvp = Mat4::perspective_rh_gl(26f32.to_radians(), t.w as f32 / t.h as f32, 1.0, 400.0) * Mat4::look_at_rh(eye, at, Vec3::Z);
+        let (mvp, eye) = cam.matrix(t.w as f32 / t.h as f32);
         gl.uniform_matrix_4_f32_slice(u(p, "mvp").as_ref(), false, &mvp.to_cols_array()); gl.uniform_3_f32(u(p, "eye").as_ref(), eye.x, eye.y, eye.z);
         // the key light follows the camera a little so faces stay readable while turning
         let turn = |v: [f32; 3], a: f32| { let (s, c) = (a.sin(), a.cos()); [v[0] * c + v[1] * s, v[1] * c - v[0] * s, v[2]] };
         for (n, v) in [("key", turn(l[0], cam.yaw)), ("keyc", l[1]), ("fill", turn(l[2], cam.yaw)), ("fillc", l[3]), ("rim", turn(l[4], cam.yaw)), ("rimc", l[5]), ("sky", l[6]), ("ground", l[7])] { gl.uniform_3_f32_slice(u(p, n).as_ref(), &v); }
-        gl.uniform_3_f32_slice(u(p, "c0").as_ref(), &l[8]); gl.uniform_3_f32_slice(u(p, "c1").as_ref(), &l[9]); gl.uniform_2_f32(u(p, "res").as_ref(), t.w as f32, t.h as f32); gl.uniform_1_f32(u(p, "fade").as_ref(), 1.0);
+        gl.uniform_3_f32_slice(u(p, "c0").as_ref(), &l[8]); gl.uniform_3_f32_slice(u(p, "c1").as_ref(), &l[9]); gl.uniform_2_f32(u(p, "res").as_ref(), t.w as f32, t.h as f32); gl.uniform_1_f32(u(p, "fade").as_ref(), if d.whole { 0.0 } else { 1.0 });
         for i in 0..5 { gl.uniform_1_i32(u(p, &format!("t{i}")).as_ref(), i); }
         let mut order: Vec<usize> = (0..h.pieces.len()).collect();
         let class = |i: &usize| { let s = &h.pieces[*i].shape; let f = s.alpha.map(|a| a.0).unwrap_or(0); if f & 1 != 0 { 2 } else { (f & 0x200 != 0) as i32 } };

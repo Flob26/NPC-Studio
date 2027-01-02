@@ -7,7 +7,8 @@ pub struct Game { pub vfs: Vfs, pub db: Db, pub order: Vec<String>, pub parts_by
     pub ours_off: bool, /// plugins that the mod manager loads after ours
     pub after_ours: Vec<String>, /// names from the game's own list of Creation Club content
     creations: HashSet<String>, /// person -> whose look SkyPatcher gives them in game
-    pub looks_from: std::collections::HashMap<crate::esp::Key, crate::esp::Key> }
+    pub looks_from: std::collections::HashMap<crate::esp::Key, crate::esp::Key>, /// person -> the outfit SkyPatcher gives them in game, and its file that does
+    pub outfits_from: std::collections::HashMap<crate::esp::Key, (crate::esp::Key, String)> }
 impl Game {
     /// Part of the game itself: Skyrim, its add-ons and official Creation Club content.
     pub fn official(&self, p: &str) -> bool { let l = p.to_ascii_lowercase(); BASE.iter().any(|b| b.eq_ignore_ascii_case(p)) || l == "_resourcepack.esl" || creation(&l) || self.creations.contains(&l) }
@@ -58,9 +59,9 @@ pub fn open(game: &Path, lists: &Path, ini: Option<&Path>, roots: Vec<PathBuf>, 
     let mut after_ours = vec![]; if let Some(i) = order.iter().position(|p| p.eq_ignore_ascii_case(&store.plugin)) { let me = order.remove(i); if !ours_off { after_ours = order[i..].to_vec(); } order.push(me); }
     let db = Db::load(&vfs, &order, &store.plugin); store.find_stale(&vfs, &db);
     let parts_by_name = db.all(b"HDPT").into_iter().map(|k| (db.edid(k).to_ascii_lowercase(), k)).collect();
-    let looks_from = crate::skypatch::load(&vfs, &db);
+    let (looks_from, outfits_from) = crate::skypatch::load(&vfs, &db);
     // people also add their own mods to that file to force them on, so only real Creation Club names count
-    let creations = ccc.iter().map(|s| s.to_ascii_lowercase()).filter(|s| s.starts_with("cc")).collect(); let high = crate::high::find(&db); Game { vfs, db, order, parts_by_name, high, ours_off, after_ours, creations, looks_from }
+    let creations = ccc.iter().map(|s| s.to_ascii_lowercase()).filter(|s| s.starts_with("cc")).collect(); let high = crate::high::find(&db); Game { vfs, db, order, parts_by_name, high, ours_off, after_ours, creations, looks_from, outfits_from }
 }
 /// Folders of the switched-on mods that hold faces, highest priority first, without our own.
 pub fn face_mods(prof: &Path, mods: &Path, over: &Path, ours: &Path) -> Vec<PathBuf> {

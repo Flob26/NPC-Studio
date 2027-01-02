@@ -115,8 +115,10 @@ fn skin(c: &Ctx, i: i32, s: &mut Shape, bsver: u32) -> Option<()> {
     if let Some((_, mut r)) = c.blk(data) {
         let sx = |r: &mut Rd| { let m = [r.v3()?, r.v3()?, r.v3()?]; let t = r.v3()?; Some(Xf { r: Mat3::from_cols(m[0].into(), m[1].into(), m[2].into()).transpose(), t: t.into(), s: r.f32()? }) };
         s.skin_xf = sx(&mut r)?;
-        let n = r.u32()?; let hw = r.u8()?;
-        for _ in 0..n { s.bone_xf.push(sx(&mut r)?); r.skip(16)?; let k = r.u16()? as usize; if hw != 0 { r.skip(k * 6)?; } }
+        let n = r.u32()?; let hw = r.u8()?; let old = bsver < 100 && hw != 0 && s.skin.is_empty(); if old { s.skin = vec![([0.0; 4], [0; 4]); s.pos.len()]; }
+        for b in 0..n { s.bone_xf.push(sx(&mut r)?); r.skip(16)?; let k = r.u16()? as usize; if !old { if hw != 0 { r.skip(k * 6)?; } continue; }
+            // the old format keeps the weights here, bone by bone; a point goes with four bones at most
+            for _ in 0..k { let (v, w) = (r.u16()? as usize, r.f32()?); let (Some(x), Ok(b)) = (s.skin.get_mut(v), u8::try_from(b)) else { continue }; let i = (0..4).min_by(|i, j| x.0[*i].total_cmp(&x.0[*j])).unwrap_or(0); if w > x.0[i] { x.0[i] = w; x.1[i] = b; } } }
     }
     if bsver == 100 {
         let (_, mut r) = c.blk(part)?;
@@ -247,4 +249,13 @@ pub fn parse(d: &[u8]) -> Option<Nif> {
         if !m.sound() { continue; } if m.t.length() > 0.5 || (m.s - 1.0).abs() > 0.01 || m.r.x_axis.x < 0.99 || m.r.y_axis.y < 0.99 { s.view = Some(m); }
     }
     Some(out)
+}
+#[cfg(test)]
+/// The old format has its weights bone by bone. The four strongest of a point are kept, and points that do not exist are left out.
+#[test]
+fn old_weights() {
+    let ints = |v: &[i32]| v.iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>(); let place = |t: bool| { let r = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; let e = if t { [0.0f32, 0.0, 5.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] }; r.iter().chain(&e).flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>() };
+    let mut data = place(false); data.extend(5u32.to_le_bytes()); data.push(1); for b in 0..5 { data.extend(place(true)); data.extend([0; 16]); let l: &[(u16, f32)] = &[(0, [0.1, 0.4, 0.05, 0.2, 0.25][b]), (1, if b == 2 { 1.0 } else { 0.0 }), (9, 1.0)]; data.extend((l.len() as u16).to_le_bytes()); for (v, w) in l { data.extend(v.to_le_bytes()); data.extend(w.to_le_bytes()); } }
+    let inst = ints(&[1, -1, -1, 5, 2, 2, 2, 2, 2]); let node = ints(&[0]); let d = [inst.clone(), data.clone(), node.clone()].concat(); let c = Ctx { d: &d, types: ["NiSkinInstance", "NiSkinData", "NiNode"].map(String::from).into(), off: vec![(0, inst.len()), (inst.len(), data.len()), (inst.len() + data.len(), node.len())], strs: vec!["Hip".into()] };
+    let mut s = Shape::bare(); s.pos = vec![[0.0; 3]; 2]; assert!(skin(&c, 0, &mut s, 83).is_some()); assert_eq!((s.bones.len(), s.bone_xf.len(), s.bone_xf[4].t.z, s.skin.len()), (5, 5, 5.0, 2)); let mut l: Vec<_> = (0..4).map(|i| (s.skin[0].1[i], s.skin[0].0[i])).collect(); l.sort_by_key(|x| x.0); assert_eq!(l, [(0, 0.1), (1, 0.4), (3, 0.2), (4, 0.25)]); assert_eq!((s.skin[1].0.iter().sum::<f32>(), s.skin[1].1[0]), (1.0, 2));
 }

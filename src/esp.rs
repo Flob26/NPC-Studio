@@ -19,7 +19,7 @@ pub struct Loc { pub plugin: u16, off: usize }
 #[derive(Clone)]
 pub struct Db { pub plugins: Vec<Plugin>, pub recs: HashMap<Key, (Tag, Vec<Loc>)>, strings: HashMap<(u16, u32), String>, pub problems: Vec<String> }
 
-pub const WANT: [&Tag; 12] = [b"FACT", b"NPC_", b"RACE", b"HDPT", b"CLFM", b"TXST", b"FLST", b"ARMO", b"ARMA", b"LVLN", b"VTYP", b"CLAS"];
+pub const WANT: [&Tag; 14] = [b"FACT", b"NPC_", b"RACE", b"HDPT", b"CLFM", b"TXST", b"FLST", b"ARMO", b"ARMA", b"LVLN", b"VTYP", b"CLAS", b"OTFT", b"LVLI"];
 
 pub fn subs(d: &[u8]) -> Vec<(Tag, &[u8])> {
     let mut r = Rd::new(d); let mut out = vec![]; let mut big = None;
